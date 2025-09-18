@@ -8,15 +8,28 @@ int main(void)
 	contral_motor_Init();
 	claw_Init();
 	MOTOR5_Init();  // 载物台的旋转  定时器4
+	Arm_Rotate9();
+	delay_ms(10);
+	gyro_update();
+	delay_ms(10);
+	gyro_update();
+	delay_ms(10);	
 	//UART2_SendString((u8 *)"#000P0500T1000!");
-	//Arm_Rotate3();
+		//Arm_Rotate6();
 	//delay_ms(1000);
   
-	Arm_Rotate2();
+//	Arm_Rotate2();
+//	delay_ms(1000);
+//	Arm_Rotate4();
+//	
+	//delay_ms(1000);
+	//Arm_Rotate2();
+//	delay_ms(1000);
+//	delay_ms(1000);
 	delay_ms(1000);
-	Arm_Rotate4();
-	
-	
+	Arm_Rotate6();
+//	  delay_ms(1000);
+  	//Arm_Rotate4();
   while(1)              //主代码
 	{
 		if(Serial1_GetRxFlag() == 1)

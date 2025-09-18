@@ -15,11 +15,15 @@ class Mode:
     qrcode = 4
     x_dis_mm = 5
     y_dim_mm = 6
-    grub_1 = 7
-    grub_2 = 8
-    down_1 = 9
-    down_2 = 10
-    adjust_height = 11
+    grub_1 = 7                  #抓取排爆物
+    grub_2 = 8                  #将机械臂调转到排爆通方向
+    down_1 = 9                  #放置排爆物
+    down_2 = 10                 #将抓住人质的机械臂抬起       
+    adjust_height = 11          #调整机械臂到二维码高度
+    arm_turn_back = 12          #机械臂回转到复位位置
+    adjust_height_light = 13    #调整机械臂到靶心识别高度
+    adjust_height_color = 14    #调整机械臂到排爆物颜色识别高度
+    grub_3 = 15                 #抓取救援人质          
     obstacle_crossing = 25      # 越障模式
     hostage_rescue = 26         # 救援模式
     laser_control = 27          # 激光控制
@@ -52,8 +56,29 @@ class MoveControl:
         )
         self.serial.init(baudrate=baudrate)
 
+        # 新增：初始化UART3用于形状识别通信
+        fpioa.set_function(50, FPIOA.UART3_TXD)  # GPIO50作为TX
+        fpioa.set_function(51, FPIOA.UART3_RXD)  # GPIO51作为RX
+        self.uart3 = UART(
+            UART.UART3,
+            baudrate=115200,
+            bits=UART.EIGHTBITS,
+            parity=UART.PARITY_NONE,
+            stop=UART.STOPBITS_ONE
+        )
+        self.uart3.init(baudrate=115200)
+
         # 初始化数据帧 [头帧，模式，X方向，Y方向，角度，二维码1，二维码2，尾帧]
         self.send_buffer = [0xFF, 0, 0, 0, 0, 0, 0, 0, 0, 0xFE]
+
+        # 新增状态变量
+        self._shape_detection_state = False  # 当前检测状态
+        self._last_cmd_time = 0             # 最后指令时间戳
+        self._cmd_lock = False              # 指令发送锁
+
+        # 新增救援任务相关变量
+        self.rescue_search_offset = 0  # 累计搜索偏移量(mm)
+        self.RESCUE_BASE_DISTANCE = 170  # 救援起点到基地的固定距离(mm)
 
         # 摄像头参数
         self.picture_width = 800
@@ -82,7 +107,7 @@ class MoveControl:
         # 蓝色 (C100 MO YO KO) -> LAB阈值调整
         self.color_thresholds = {
             'red': (2, 77, 11, 127, -9, 65),    # 红色
-            'green': (0, 100, -128, 127, 12, 127), # 绿色
+            'green': (17, 62, -128, -33, -22, 65), # 绿色
             'blue': (0, 100, -128, 64, -128, -11)    # 蓝色
         }
 
@@ -132,8 +157,8 @@ class MoveControl:
             self.send_buffer[1] = mode
             self.send_buffer[3] = get_int8(y_dis)
 
-        elif mode in [Mode.grub_1, Mode.down_1, Mode.down_2,
-                     Mode.obstacle_crossing, Mode.laser_control]:
+        elif mode in [Mode.grub_1, Mode.grub_2, Mode.grub_3, Mode.down_1, Mode.down_2,
+                     Mode.obstacle_crossing, Mode.laser_control, Mode.adjust_height, Mode.arm_turn_back, Mode.adjust_height_light, Mode.adjust_height_color]:
             self.send_buffer[1] = mode
 
         self.serial.write(bytes(self.send_buffer))
@@ -192,6 +217,100 @@ class MoveControl:
                         print("接收到下位机启动指令")
                         return True
             time.sleep(0.01)  # 防止过高的CPU占用
+
+    def __send_rescue_task_code(self, task_code):
+        """发送救援任务码到形状识别模块"""
+        if not isinstance(task_code, str) or len(task_code) != 3:
+            print("错误：任务码必须是3位字符串")
+            return False
+        
+        try:
+            self.uart3.write(task_code.encode('ascii'))
+            print(f"已发送救援任务码: {task_code}")
+            return True
+        except Exception as e:
+            print(f"发送任务码失败: {e}")
+            return False
+        
+    def __send_shape_detection_cmd(self, start=True):
+        """线程安全的指令发送方法"""
+        # 状态检查（避免重复发送相同指令）
+        if start == self._shape_detection_state:
+            return True
+            
+        # 指令间隔保护（最小100ms）
+        if time.ticks_diff(time.ticks_ms(), self._last_cmd_time) < 100:
+            return False
+            
+        # 获取指令锁
+        if self._cmd_lock:
+            return False
+        self._cmd_lock = True
+        
+        try:
+            # 清空缓冲区
+            while self.uart3.any():
+                self.uart3.read()
+                
+            # 发送指令
+            cmd = "START" if start else "STOP"
+            self.uart3.write(cmd.encode('ascii'))
+            print(f"已发送{'开始' if start else '停止'}检测指令")
+            
+            # 更新状态
+            self._shape_detection_state = start
+            self._last_cmd_time = time.ticks_ms()
+            
+            # 等待硬件响应（新增）
+            time.sleep(0.05)
+            return True
+        except Exception as e:
+            print(f"指令发送异常: {e}")
+            return False
+        finally:
+            self._cmd_lock = False
+        
+    def __execute_grab_sequence(self):
+        """执行抓取动作序列"""
+        try:
+            print("形状匹配!")
+            # 执行抓取动作
+            self.__send_serial_msg(mode=Mode.grub_3)
+            print("救援目标抓取成功!")
+            time.sleep(1.0)
+
+            self.__send_serial_msg(mode=Mode.down_2)
+            print("机械臂抓住人质抬起!")
+            time.sleep(1.0)
+            return True
+        except Exception as e:
+            print(f"抓取执行失败: {e}")
+            return False
+
+    def __wait_for_shape_confirmation(self):
+        """
+        持续等待形状识别模块返回确认信号（取消超时限制）
+        :return: True-匹配成功（收到'1'信号）
+        """
+        while True:  # 无限循环等待
+            if self.uart3.any():
+                data = self.uart3.read()
+                try:
+                    response = data.decode('ascii').strip()
+                    if response == '1':
+                        print("收到形状匹配确认信号")
+                        return True
+                    elif response == '0':
+                        print("收到不匹配信号，继续等待...")
+                    else:
+                        print(f"收到未知信号: {response}")
+                except UnicodeDecodeError:
+                    print("警告：接收到非ASCII数据")
+                except Exception as e:
+                    print(f"数据解析异常: {e}")
+            
+            # 适度休眠避免CPU过载
+            time.sleep(0.1)
 
     # 基本运动控制 ========================================
 
@@ -273,7 +392,7 @@ class MoveControl:
 
         return task_code
 
-    def detect_color_object(self, target_color, retry=10, interval=0.3):
+    def detect_color_object(self, target_color, retry=20, interval=0.3):
         """
         识别特定颜色的物体（带重试机制）
         修改：始终显示摄像头画面
@@ -377,7 +496,7 @@ class MoveControl:
         print(f"多次尝试未检测到{shape_name}形状")
         return None
 
-    def align_to_target(self, target_color, threshold=30):  # 增大阈值到30像素
+    def align_to_target(self, target_color, threshold=4):  # 增大阈值到30像素
         img_center_x = self.picture_width // 2
         # 计算图像中心点的x坐标（图像宽度除以2）
 
@@ -397,7 +516,7 @@ class MoveControl:
         # 打印开始对准的提示信息
 
         # 初始检测
-        target_pos = self.detect_color_object(target_color, retry=10)
+        target_pos = self.detect_color_object(target_color, retry=50)
         # 检测目标颜色物体的位置，最多重试10次
 
         if not target_pos:
@@ -419,36 +538,38 @@ class MoveControl:
             # 计算目标与中心的欧氏距离
 
             if distance > 150:
-                move_scale = 0.4
+                move_scale = 0.2
             elif distance > 80:
-                move_scale = 0.25
+                move_scale = 0.1
             elif distance > 40:
-                move_scale = 0.15
+                move_scale = 0.05
             else:  # 精细调整
-                move_scale = 0.08
+                move_scale = 0.01
             # 根据距离远近，调整移动比例，距离越远移动越多，越近越小
 
             # 限制单次最大移动量
             move_x = max(min(int(dx * move_scale), 30), -30)
-            move_y = max(min(int(dy * move_scale), 30), -30)
+            move_y = -1 * max(min(int(dy * move_scale), 30), -30)
             # 计算本次移动的x、y距离，并限制最大移动量为±30
 
             if abs(dx) > threshold:
+                print(f"移动X: {move_x}mm")
                 self.move_in_mm(x=move_x)
                 # 如果x方向偏差大于阈值，执行x方向移动
-                print(f"移动X: {move_x}mm")
+                
 
             if abs(dy) > threshold:
+                print(f"移动Y: {move_y}mm")
                 self.move_in_mm(y=move_y)
                 # 如果y方向偏差大于阈值，执行y方向移动
-                print(f"移动Y: {move_y}mm")
+                
 
             time.sleep(0.6)  # 增加等待时间确保运动完成
             # 等待0.6秒，确保移动动作完成
 
             # 重新检测
-            new_pos = self.detect_color_object(target_color, retry=5)
-            # 再次检测目标位置，最多重试5次
+            new_pos = self.detect_color_object(target_color, retry=50)
+            # 再次检测目标位置，最多重试50次
             print(f"重新检测目标位置: {new_pos}")
 
             if not new_pos:
@@ -469,6 +590,7 @@ class MoveControl:
                 if self.stable_count >= max_stable_count:
                     print(f"稳定状态确认 (连续{max_stable_count}次)")
                     # 连续多次稳定，认为对准完成，跳出循环
+                    return True
                     break
             else:
                 self.stable_count = max(0, self.stable_count - 1)  # 渐变重置
@@ -477,14 +599,14 @@ class MoveControl:
             dx, dy = new_dx, new_dy
             # 更新当前偏差
 
-            # 超时处理（延长到20秒）
-            if time.ticks_diff(time.ticks_ms(), self.align_start_time) > 20000:
+            # 超时处理（延长到900秒）
+            if time.ticks_diff(time.ticks_ms(), self.align_start_time) > 900000:
                 print(f"对准超时，最终偏差 X:{dx}, Y:{dy}")
-                # 如果对准时间超过20秒，打印超时信息并跳出循环
+                # 如果对准时间超过100秒，打印超时信息并跳出循环
                 break
 
         # 最终判断（放宽成功条件）
-        success = abs(dx) <= threshold*1.5 and abs(dy) <= threshold*1.5
+        success = abs(dx) <= threshold*1.55 and abs(dy) <= threshold*1.55
         # 最终只要偏差在阈值的1.5倍以内就算成功
 
         if success:
@@ -530,35 +652,69 @@ class MoveControl:
 
         print(f"开始排爆任务 - 目标颜色: {target_color}")
 
-        # 移动到排爆区
-        self.move_to_zone('explosive')
+        #排爆物
+        self.set_distance(x=0.5)
+        time.sleep(1.0)
+        self.set_distance(x=0.5)
+        time.sleep(1.0)
+        self.set_distance(x=0.62)
+        time.sleep(1.0)
+        self.move_in_mm(y=-40)
+        time.sleep(1.0)
+        self.turn_right()
+        time.sleep(1.0)
+        self.set_distance(x=0.92)
+        time.sleep(1.0)
+        self.move_in_mm(y=-40)
+        time.sleep(1.0)
+        self.turn_right()
+        time.sleep(1.0)
+        self.move_in_mm(y=30)
+        time.sleep(1.0)
+        self.set_distance(x=0.67)
+        time.sleep(1.0)
+
+        self.__send_serial_msg(mode=Mode.adjust_height_color)
+        print("机械臂转到识别排爆物位置!")
+        time.sleep(1.0)  # 等待转向完成
 
         # 尝试识别目标爆炸物
         target_pos = self.detect_color_object(target_color, retry=20)
 
-        # 如果初始位置未发现，执行系统化搜索
-        search_offset = 50
+        # 标记是否进行了系统性搜索，以及累计移动距离
+        searched = False
+        total_move = 0
+        last_search_dir = None  # 记录最后一次搜索方向
+
+        search_offset = 0.15
         if not target_pos:
             print("初始位置未发现目标，执行系统化搜索...")
             for i in range(3):
                 # 向右搜索
-                self.move_in_mm(x=search_offset)
+                self.set_distance(x=search_offset)
+                total_move += search_offset
+                searched = True
                 time.sleep(0.5)
                 target_pos = self.detect_color_object(target_color, retry=3)
                 if target_pos:
                     print(f"搜索成功，在第{i+1}次右移发现目标")
+                    last_search_dir = 1
                     break
 
                 # 向左搜索
-                self.move_in_mm(x=-2*search_offset)
+                self.set_distance(x=-2*search_offset)
+                total_move -= 2*search_offset
+                searched = True
                 time.sleep(0.5)
                 target_pos = self.detect_color_object(target_color, retry=3)
                 if target_pos:
                     print(f"搜索成功，在第{i+1}次左移发现目标")
+                    last_search_dir = 2
                     break
 
                 # 返回原始位置
-                self.move_in_mm(x=search_offset)
+                self.set_distance(x=search_offset)
+                total_move = 0
                 search_offset += 30  # 扩大搜索范围
 
         if not target_pos:
@@ -572,15 +728,31 @@ class MoveControl:
             print("爆炸物抓取成功!")
             time.sleep(1.0)  # 等待抓取完成
 
-            # 移动到排爆桶位置
-            self.move_in_mm(x=200)
-            print("移动到排爆桶位置完成")
-            time.sleep(1.0)  # 等待移动完成
+            self.__send_serial_msg(mode=Mode.grub_2)
+            print("机械臂转到了排爆桶方向!")
+            time.sleep(1.0)  # 等待机械臂转到排爆桶方向
+
+            # 根据是否搜索决定是否需要移动回初始位置
+            if searched and total_move != 0 and last_search_dir:
+                # 根据最后一次搜索方向进行反向移动
+                if last_search_dir == 1:
+                    self.set_distance(x=-total_move)
+                    print(f"已回到初始位置（反向移动 { -total_move } mm, 方向: right）")
+                elif last_search_dir == 2:
+                    self.set_distance(x=abs(total_move))
+                    print(f"已回到初始位置（反向移动 { abs(total_move) } mm, 方向: left）")
+                time.sleep(1.0)  # 等待移动完成
+            else:
+                print("初始位置已是中间，无需移动小车")
             
             # 放置爆炸物
             self.__send_serial_msg(mode=Mode.down_1)
             print("爆炸物已放入排爆桶")
             time.sleep(1.0)  # 等待放置完成
+
+            self.__send_serial_msg(mode=Mode.arm_turn_back)
+            print("机械臂已回转到复位位置")
+            time.sleep(1.0)  # 等待回转完成
             return True
         return False
 
@@ -601,7 +773,11 @@ class MoveControl:
 
         # 移动到反恐区
         self.move_to_zone('anti_terror')
-        # 控制小车移动到反恐区域
+        time.sleep(0.5) #等待位置稳定
+
+        self.__send_serial_msg(mode=Mode.adjust_height_light)
+        print("机械臂已调整到靶心识别高度")
+        time.sleep(1.0)  # 等待抬升完成
 
         # 识别目标靶标
         target_pos = self.detect_color_object(target_color, retry=20)
@@ -760,6 +936,10 @@ class MoveControl:
                 self.__send_serial_msg(mode=Mode.laser_control)
                 print("激光已发射，反恐任务完成!")
                 time.sleep(1)
+
+                self.__send_serial_msg(mode=Mode.arm_turn_back)
+                print("机械臂已回转到复位位置")
+                time.sleep(1)
                 return True
             except Exception as e:
                 print(f"激光控制异常: {e}")
@@ -771,101 +951,143 @@ class MoveControl:
 
     def complete_rescue_task(self, shape_code):
         """
-        完成救援任务 - 检测三个物料圆形并统计信息（带重试机制）
-        :param shape_code: 人质形状 (1:圆柱, 2:圆锥, 3:腰鼓)
+        完成救援任务（与形状识别模块协同工作）
+        持续等待形状匹配结果，无超时限制
+        :param shape_code: 目标形状代码 (1:圆柱, 2:圆锥, 3:腰鼓)
         :return: 是否成功
         """
-        print(f"开始救援任务 - 物料检测模式")
+        print(f"开始救援任务 - 目标形状: {self.shape_params[shape_code][0]}")
 
         # 移动到救援区
-        self.move_to_zone('rescue')
+        # self.move_to_zone('rescue')
+        # time.sleep(0.5) #等待位置稳定
+        self.move_in_mm(y=-30)
+        time.sleep(1.0)
+        self.set_distance(x=0.5)
+        time.sleep(1.0)
+        self.set_distance(x=0.5)
+        time.sleep(1.0)
+        self.set_distance(x=0.5)
+        time.sleep(1.0)
+        self.set_distance(x=0.5)
+        time.sleep(1.0)
+        self.set_distance(x=0.25)
+        time.sleep(1.0)
+        self.move_in_mm(y=-30)
+        time.sleep(1.0)
+        self.turn_right()
+        time.sleep(1.0)
+        self.set_distance(x=0.5)
+        time.sleep(1.0)
+        self.set_distance(x=0.3)
+        time.sleep(1.0)
 
-        # 辅助函数：检测物料圆形
-        def detect_material_circles(img):
-            # 转换为灰度图以提高处理速度
-            gray = img.to_grayscale()
 
-            # 使用边缘检测增强轮廓
-            edges = gray.find_edges(1, threshold=(100, 200))  # 使用Canny边缘检测
 
-            # 查找圆形轮廓
-            circles = edges.find_circles(threshold=3500,
-                                        x_margin=10,
-                                        y_margin=10,
-                                        r_margin=10,
-                                        r_min=20,
-                                        r_max=150)
+        # 阶段1：初始化任务码
+        task_code = f"00{shape_code}"  # 前两位保留位
 
-            # 按半径排序
-            sorted_circles = sorted(circles, key=lambda c: c.r(), reverse=True)
-
-            # 取前三个最大的圆形（物料目标）
-            detected_circles = sorted_circles[:3] if len(sorted_circles) >= 3 else sorted_circles
-
-            return detected_circles
-
-        # 添加重试机制
-        retry_count = 20  # 最大重试次数
-        retry_interval = 0.3  # 重试间隔（秒）
-        success = False
-
-        for attempt in range(retry_count):
-            print(f"物料检测尝试 {attempt+1}/{retry_count}")
-            img = self.sensor.snapshot(chn=CAM_CHN_ID_0)
-
-            # 物料检测
-            circles = detect_material_circles(img)
-            material_radii = []
-
-            # 统计结果
-            print("------物料圆形统计------")
-            for idx, circle in enumerate(circles):
-                radius = circle.r()
-                material_radii.append(radius)
-
-                # 绘制检测结果
-                img.draw_circle(circle.x(), circle.y(), circle.r(),
-                               color=(255, 0, 0), thickness=2)
-                img.draw_string(circle.x(), circle.y(), f"R:{radius}",
-                               color=(0, 255, 0), scale=1.5)
-
-                print(f"物料 {idx + 1}: 半径={radius}px")
-
-            # 添加半径对比信息
-            if len(material_radii) == 3:
-                diff_percent = [abs(material_radii[i] - material_radii[j]) / max(material_radii) * 100
-                                for i, j in [(0, 1), (1, 2), (0, 2)]]
-                print(f"半径差异: {min(diff_percent):.1f}%~{max(diff_percent):.1f}%")
-                img.draw_string(10, 10, f"R1:{material_radii[0]}|R2:{material_radii[1]}|R3:{material_radii[2]}",
-                              color=(0, 0, 255), scale=1.8)
-
-            print("----------------------")
-
-            # 显示处理结果
-            Display.show_image(img)
-
-            # 检查是否检测到3个物料
-            if len(circles) >= 3:
-                print(f"检测到{len(circles)}个物料，救援任务成功!")
-                success = True
+        # 阶段2：发送任务码（带重试机制）
+        for retry in range(3):
+            if self.__send_rescue_task_code(task_code):
                 break
+            elif retry == 2:
+                print("任务码发送失败，终止任务")
+                return False
+
+        # 阶段3：形状识别循环 - 无限等待匹配结果
+        search_params = {
+            'step': 50,        # 搜索步长(mm)
+            'max_steps': 3,    # 最大搜索次数
+            'expand_ratio': 1  # 每次扩大搜索范围的比例
+        }
+
+        # 重置搜索偏移量
+        self.rescue_search_offset = 0
+        attempt = 0
+
+        while attempt < search_params['max_steps']:
+            # 发送开始指令（带重试机制）
+            cmd_retry = 0
+            while cmd_retry < 3:
+                if self.__send_shape_detection_cmd(start=True):
+                    break
+                cmd_retry += 1
+                time.sleep(0.1)
             else:
-                print(f"只检测到{len(circles)}个物料，将在{retry_interval}秒后重试...")
-                time.sleep(retry_interval)
+                print("启动检测指令发送失败")
+                return False
 
-        if success:
-            time.sleep(2)  # 显示结果2秒
-            return True
-        else:
-            print(f"经过{retry_count}次尝试，仍未能检测到3个物料，救援任务失败")
-            return False
+            # 无限等待形状确认（移除超时限制）
+            confirmation = None
+            while confirmation is None:
+                if self.uart3.any():
+                    data = self.uart3.read()
+                    try:
+                        response = data.decode('ascii').strip()
+                        if response in ['1', '0']:
+                            confirmation = response
+                            break
+                    except Exception as e:
+                        print(f"数据接收异常: {e}")
+                time.sleep(0.1)  # 避免CPU过载
 
+            if confirmation == '1':  # 形状匹配
+                if self.__execute_grab_sequence():
+                    return True
+                else:
+                    # 抓取失败，继续搜索
+                    attempt += 1
+            elif confirmation == '0':  # 不匹配
+                print("形状不匹配，执行系统化搜索...")
+                # 系统性搜索
+                current_step = int(search_params['step'] * (search_params['expand_ratio']**attempt))
+                print(f"第{attempt+1}次搜索，步长: {current_step}mm")
+                self.rescue_search_offset += current_step  # 记录正向移动距离
+                
+                # 停止检测（严格时序控制）
+                if not self.__send_shape_detection_cmd(start=False):
+                    print("停止检测指令发送失败")
+                    return False
+                time.sleep(0.3)  # 确保指令完全发送
+                # 执行移动
+                print(f"移动 {current_step} mm 进行搜索")
+                self.move_in_mm(x=current_step)
+                time.sleep(0.3)  # 等待移动完成
+                # 重新启动检测
+                if not self.__send_shape_detection_cmd(start=True):
+                    print("重启检测失败")
+                    return False
+                
+                attempt += 1
+
+        print("多次搜索未找到目标")
+        return False
 
 
     def return_to_base(self):
-        """返回基地"""
+        """返回基地（带距离补偿）"""
         print("开始返回基地")
-        self.move_to_zone('return')
+        
+        # 计算需要移动的总距离（基础距离 - 搜索偏移量）
+        total_distance = self.RESCUE_BASE_DISTANCE - self.rescue_search_offset
+        
+        if total_distance != 0:
+            print(f"执行距离补偿: 基础距离200mm - 搜索偏移{self.rescue_search_offset}mm = {total_distance}mm")
+            
+            # 分步移动（避免单次移动过大）
+            max_step = 100  # 单次最大移动量(mm)
+            remaining = abs(total_distance)
+            direction = -1 if total_distance < 0 else 1
+            
+            while remaining > 0:
+                step = min(remaining, max_step)
+                self.move_in_mm(x=direction * step)
+                remaining -= step
+                time.sleep(0.5)  # 每次移动后稳定时间
+        else:
+            print("无需距离补偿")
+        
         print("已安全返回基地")
         return True
 
@@ -877,20 +1099,72 @@ class MoveControl:
             print("下位机未就绪，任务终止")
             return
         '''
+        #一键启动
+        self.wait_for_start_cmd()
+        time.sleep(1.0)
 
         # 移动到二维码区
-        self.move_to_zone('qrcode')
-        #self.set_distance(x=6.5,y=6.5)
+        self.set_distance(x=0.65)
+        time.sleep(1.0)
+        self.turn_right()
+        time.sleep(1.0)
+        self.set_distance(y=0.05)
+        time.sleep(1.0)
 
-        
-
+        # 将机械臂抬到二维码高度
+        self.__send_serial_msg(mode=Mode.adjust_height)
+        time.sleep(1.0)  # 等待抬升完成
+            
         # 扫码获取任务
         task_code = self.scan_qrcode()
-        print(f"任务代码: {task_code}")
+        #print(f"任务代码: {task_code}")
+        self.__send_serial_msg(mode=Mode.arm_turn_back)
+        print("机械臂已回转到复位位置")
+        time.sleep(1.0)  # 等待回转完成
+
+        self.set_distance(x=0.6)
+        time.sleep(1.0)
+        self.turn_left()
+        time.sleep(1.0)
+        self.set_distance(x=0.04)
+        time.sleep(1.0)        
+        self.move_in_mm(y=-60)
+        time.sleep(1.5)
+        self.move_in_mm(x=90)
+        time.sleep(1.0)
+        self.set_distance(x=0.76)
+        time.sleep(1.0)
+        self.turn_left()
+        time.sleep(1.0)
+        self.move_in_mm(x=40)
+        time.sleep(1.0)
+        self.move_in_mm(y=-80)
+        time.sleep(1.0)
+        self.set_distance(x=0.5)
+        time.sleep(1.0)
+
+        #排爆物
+        # self.set_distance(x=0.5)
+        # time.sleep(1.0)
+        # self.set_distance(x=0.5)
+        # time.sleep(1.0)
+        # self.set_distance(x=0.62)
+        # time.sleep(1.0)
+        # self.turn_right()
+        # time.sleep(1.0)
+        # self.set_distance(x=0.96)
+        # time.sleep(1.0)
+        # self.move_in_mm(y=-40)
+        # time.sleep(1.0)
+        # self.turn_right()
+        # time.sleep(1.0)
+        # self.set_distance(x=0.7)
+        # time.sleep(1.0)
+       
 
         # 解析任务码
         explosive_color = int(task_code[0])  # 排爆物颜色
-        target_color = int(task_code[1])     # 反恐靶颜色
+        # target_color = int(task_code[1])     # 反恐靶颜色
         hostage_shape = int(task_code[2])    # 救援目标形状
 
         # 执行任务序列
@@ -898,7 +1172,7 @@ class MoveControl:
             ("排爆任务", self.complete_explosive_task, explosive_color),
             ("反恐任务", self.complete_anti_terror_task, target_color),
             ("救援任务", self.complete_rescue_task, hostage_shape),
-            ("返回基地", self.return_to_base, None)
+            #("返回基地", self.return_to_base, None)
         ]
 
         # 执行任务
@@ -925,6 +1199,12 @@ class MoveControl:
     def cleanup(self):
         """清理资源"""
         print("清理资源...")
+        try:
+            if self.uart3:
+                self.uart3.deinit()
+        except Exception as e:
+            print(f"关闭串口3错误: {e}")
+
         if self.sensor:
             self.sensor.stop()
         Display.deinit()

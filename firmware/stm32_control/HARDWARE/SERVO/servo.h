@@ -18,4 +18,9 @@ void Arm_Rotate2();
 void Arm_Rotate3();
 void Arm_Rotate4();
 void Arm_Rotate5();
+void Arm_Rotate6();
+void Arm_Rotate7();
+void Arm_Rotate8();
+void Arm_Rotate9();
+void Arm_Rotate10();
 #endif

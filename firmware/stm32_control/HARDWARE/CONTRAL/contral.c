@@ -496,8 +496,8 @@ void MOTOR_Displacement(int16_t x_cm,int16_t y_cm)
 	// ÔË¶¯¿ØÖÆ
 	temp=max_Return(x_cm,y_cm);
 	//     3200        x/a = 78/3200     
-	distance=temp*130;  //ÊäÈëµÄÊÇcm 
-	MSD_Move(distance,15,15,30);
+	distance=temp*101.19;  //ÊäÈëµÄÊÇcm 
+	MSD_Move(distance,12,12,20);
 }
 /********************
 º¯Êı¹¦ÄÜ : ´¦ÀíĞ¡³µ½Ç¶Èº¯Êı
@@ -507,8 +507,8 @@ void MOTOR_Displacement(int16_t x_cm,int16_t y_cm)
 void MOTOR_Angle(int8_t angle)
 {
 	MOTOR_TURN(angle);
-	angle_temp = abs_int(angle*28);
-	MSD_Move(angle_temp,10,10,25);
+	angle_temp = abs_int(angle*27);
+	MSD_Move(angle_temp,10,10,20);
 }
 /********************
 º¯Êı¹¦ÄÜ : ´¦ÀíĞ¡³µ½Ç¶Èº¯Êı
@@ -522,7 +522,7 @@ void MOTOR_Angle_micro(float angle1)                               //·Å´óÊ®±¶ºóµ
 //	printf("floatĞÍ£º%fÕûĞÍ£º%d",angle1,angle2);
 	MOTOR_TURN(angle2);
 	angle_temp = abs_int(angle2*4);
-	MSD_Move(angle_temp,8,8,24);
+	MSD_Move(angle_temp,8,8,20);
 }
 /********************
 º¯Êı¹¦ÄÜ : ´¦ÀíĞ¡³µÎ»ÒÆº¯Êı
@@ -538,7 +538,7 @@ void MOTOR_Displacement_mm(int16_t x_mm,int16_t y_mm)
 	// ÔË¶¯¿ØÖÆ
 	temp=max_Return(x_mm,y_mm);
 	//     3200        x/a = 78/3200 
-	distance=temp*13;  //ÊäÈëµÄÊÇmm 
+	distance=temp*10.2;  //ÊäÈëµÄÊÇmm 
 	MSD_Move(distance,8,8,10);
 }
 /********************
@@ -546,6 +546,8 @@ void MOTOR_Displacement_mm(int16_t x_mm,int16_t y_mm)
 ÊäÈë²ÎÊı : ÎŞ
 Êä³ö²ÎÊı £ºÎŞ
 **********************/
+float correction_angle = 0;    // ĞèÒªĞŞÕıµÄ½Ç¶È
+
 void uart_handle(void)
 {
 	uint8_t mode=0x00;
@@ -566,6 +568,10 @@ void uart_handle(void)
 	{
 		case 0x01:  //xÎ»ÒÆ
 		{
+			gyro_update(); 
+			delay_ms(50);
+	    gyro_update();
+			delay_ms(50);
 			x_dis = ((Serial_RXPacket[1]<<8)+ Serial_RXPacket[2]);
 			stepPosition=0;
 			MOTOR_Displacement(x_dis,0);
@@ -574,6 +580,23 @@ void uart_handle(void)
 				if(stepPosition == distance)
 				{
 					break;
+				}
+			}
+			delay_ms(100);
+			correction_angle = Z_Angle;
+			//¼ÓÈëÁË¶ÔÀï³Ì¼ÆÊı¾İ½øĞĞ½ÃÕıµÄº¯Êı,¶ÔÎó²î½øĞĞĞ£Õı£¬È·±£¾«È·µ½0.¼¸¡ã
+			if (fabsf(correction_angle) > 0.05f)
+			{
+//				printf("Ô­Ê¼Öµ£º%f",Z_Angle);
+				float correction_angle2=-correction_angle;
+				stepPosition=0;			
+				MOTOR_Angle_micro(correction_angle2);
+				while(1)
+				{
+					if(stepPosition == angle_temp)
+					{
+						break;
+					}
 				}
 			}
 			break;
@@ -594,6 +617,7 @@ void uart_handle(void)
 		}		
 		case 0x03:  //½Ç¶È
 		{
+	
 			Read_state=1;
 			angle = Serial_RXPacket[3];
 			stepPosition=0;			
@@ -688,218 +712,50 @@ void uart_handle(void)
 			}
 			break;
 		}	
-		case 0x07: // ×¥Îï¿é ´Ó×ªÅÌ
+		case 0x07: // ×¥È¡ÅÅ±¬Îï
 		{
-			//claw_get_block();
+			Arm_Rotate2();
 			break;
 		}
-		case 0x08: // ×¥Îï¿é ´ÓµØÃæ
+		case 0x08: // ½«»úĞµ±Ûµ÷×ªµ½ÅÅ±¬Í¨·½Ïò
 		{
-			//claw_get_block2();
+			Arm_Rotate4();
 			break;			
 		}	
-		case 0x09: // ·ÅÎï¿éµÚÒ»²ã
+		case 0x09: // ·ÅÖÃÅÅ±¬Îï
 		{
-			//claw_put_block();
+			Arm_Rotate1();
 			break;				
 		}
-		case 0x0A: // ·ÅÎï¿éµÚ¶ş²ã
+		case 0x0A: // 
 		{
 			//claw_put_block2();
 			break;
 		}
-		case 0x0B: // µ½´ïÖ¸¶¨Î»ÖÃ
+		case 0x0B: // µ÷Õû»úĞµ±Ûµ½¶şÎ¬Âë¸ß¶È
 		{
-			position_camera=Serial_RXPacket[1];
-			switch (position_camera)
-			{
-				case 0x01:
-				{
-						claw_turn0();
-					  delay_ms(200);
-						arrive_camera();   //µ½´ï¶şÎ¬Âë
-					  break;
-				}
-				case 0x02:
-				{
-						arrive_block_wait();   //µ½´ï×ªÅÌ¶ÁÈ¡ÑÕÉ«
-					  break;					
-				}
-				case 0x03:
-				{
-						arrive_circle_capture();   //µ½´ï°ĞĞÄÊ¶±ğ1
-					  break;					
-				}		
-				case 0x04:
-				{
-						arrive_circle_capture2();   //µ½´ï°ĞĞÄÊ¶±ğ2
-					  break;					
-				}
-				default:
-					break;
-			}
+			Arm_Rotate5();
 			break;
 		}		
-		case 0x0C: // ÒÆ¶¯¾àÀë
+		case 0x0C: // »úĞµ±Û»Ø×ªµ½¸´Î»Î»ÖÃ
 		{
-			dis_claw=Serial_RXPacket[1]+(Serial_RXPacket[2]<<8);  // µÚÒ»Î»ÊÇµÍ°ËÎ» µÚ¶şÎ»ÊÇ¸ß°ËÎ»
-			claw_position(dis_claw);
+			Arm_Rotate9();
+			//Arm_Rotate7();
 			break;
 		}	
-		case 0X0D:
+		case 0X0D://µ÷Õû»úĞµ±Ûµ½°ĞĞÄÊ¶±ğ¸ß¶È
 		{
-			claw_mode=Serial_RXPacket[1];   //×¦×ÓÄ£Ê½
-			move_mode=Serial_RXPacket[2];   //ÒÆ¶¯¾àÀë
-			
-			switch(claw_mode)
-			{
-				case 0x01:  //µ½´ï¶şÎ¬Âë
-				{	
-					stepPosition=0;   //ÅÜ
-					stepPosition1=0;  //×¥
-					MOTOR_Displacement(move_mode,0);
-					claw_turn0();
-					delay_ms(150);  //ÏÈÖ´ĞĞÅÜµÄÔÚÖ´ĞĞÉı½µµÄ
-					arrive_camera2(); 
-					while(1)
-					{
-						if((stepPosition == distance)&&(stepPosition1 == distance1))   //Á½¸ö¶¼Íê³É
-						{
-							break;
-						}
-					}	
-					break;
-				}
-				case 0x02:     //µ½´ïÎïÁÏÌ¨
-				{
-					stepPosition=0;   //ÅÜ
-					stepPosition1=0;  //×¥
-					MOTOR_Displacement(move_mode,0);
-					delay_ms(150);  //ÏÈÖ´ĞĞÅÜµÄÔÚÖ´ĞĞÉı½µµÄ
-					arrive_block_wait();
-					while(1)
-					{
-						if((stepPosition == distance)&&(stepPosition1 == distance1))   //Á½¸ö¶¼Íê³É
-						{
-							break;
-						}
-					}						
-					break;
-				}
-				case 0x03:  // µ½´ï°ĞĞÄÊ¶±ğ1
-				{
-					stepPosition=0;   //ÅÜ
-					stepPosition1=0;  //×¥
-					MOTOR_Displacement(move_mode,0);
-					delay_ms(150);  //ÏÈÖ´ĞĞÅÜµÄÔÚÖ´ĞĞÉı½µµÄ
-					arrive2_circle_capture();
-					while(1)
-					{
-						if((stepPosition == distance)&&(stepPosition1 == distance1))   //Á½¸ö¶¼Íê³É
-						{
-							break;
-						}
-					}
-					break;
-				}
-				case 0x04:  // µ½´ï°ĞĞÄÊ¶±ğ2
-				{
-					stepPosition=0;   //ÅÜ
-					stepPosition1=0;  //×¥
-					MOTOR_Displacement(move_mode,0);
-					delay_ms(110);  //ÏÈÖ´ĞĞÅÜµÄÔÚÖ´ĞĞÉı½µµÄ1
-					arrive2_circle_capture2();
-					while(1)
-					{
-						if((stepPosition == distance)&&(stepPosition1 == distance1))   //Á½¸ö¶¼Íê³É
-						{
-							break;
-						}
-					}
-					break;
-				}
-				case 0x05:  // Ô²ÅÌ×¥ÅÜ
-				{
-					stepPosition=0;   //ÅÜ
-					stepPosition1=0;  //×¥
-					arrive_block_get();
-					claw_close();
-					delay_ms(200);
-					arrive_most_up();
-					delay_ms(200);
-					claw_turn129();
-					delay_ms(750);
-					arrive_block_down();
-					//delay_ms(200);
-					
-					delay_ms(200);
-					claw_open();
-					arrive_most_up();
-					claw_turn0();
-					delay_ms(200);
-					MOTOR_Displacement(move_mode,0);
-					delay_ms(750);
-					support_turn120();
-					while(1)
-					{
-						if(stepPosition == distance)
-						{
-							break;
-						}
-					}
-					break;
-				}				
-				case 0x06:  // ´Ö¼Ó¹¤È¡×¥ÅÜ
-				{
-					stepPosition=0;   //ÅÜ
-					stepPosition1=0;  //×¥
-					arrive_block_put();
-					delay_ms(200);
-					claw_close();
-					delay_ms(200);
-					arrive_most_up();
-					delay_ms(200);
-					claw_turn129();
-					delay_ms(800);
-					arrive_block_down();
-				  
-					claw_open();
-					arrive_most_up();
-					delay_ms(200);
-					
-					claw_turn0();
-					delay_ms(200);
-					MOTOR_Displacement(move_mode,0);
-					delay_ms(200);
-					support_turn120();		
-					while(1)
-					{
-						if(stepPosition == distance)
-						{
-							break;
-						}
-					}
-					break;
-				}					
-				default:
-				{
-					break;
-				}
-			}
+			Arm_Rotate8();
 			break;
-		
 		}
-		
-		
 		case 0x0E:
 		{
-			//arrive_most_up();
-			//claw_turn129();
+			Arm_Rotate3();
 			break;
 		}
 		case 0x0F:
 		{
-			//claw_put_block3();
+			Arm_Rotate6();
 			break;
 		}			
 		default:

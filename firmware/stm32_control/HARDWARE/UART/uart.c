@@ -308,10 +308,16 @@ int fputc2(int ch, FILE *f)
 }
 void USART2_IRQHandler(void)
 {
-	if(USART_GetITStatus(USART2,USART_IT_RXNE) == SET)
-	{
-			USART_ClearITPendingBit(USART2,USART_IT_RXNE);
-	}
+	 if(USART_GetITStatus(USART2, USART_IT_RXNE) == SET)
+    {
+        // 获取接收到的数据
+        uint8_t receivedData = USART_ReceiveData(USART2);
+        
+        // 立即回显发送相同数据
+        USART2_SendBits(receivedData);
+        
+        USART_ClearITPendingBit(USART2, USART_IT_RXNE);
+    }
 }
 
 
