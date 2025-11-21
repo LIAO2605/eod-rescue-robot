@@ -115,20 +115,20 @@ class MoveControl:
         # 蓝色 (C100 MO YO KO) -> LAB阈值调整
         self.color_thresholds = {
             'red': [
-                (2, 77, 11, 127, -9, 65),
-                (8, 87, 8, 120, -4, 99),
-                (6, 86, 8, 114, -16, 63),
+                (2, 77, 11, 110, -9, 65),
+                (5, 43, 20, 65, -2, 44),
+                (6, 86, 9, 62, -10, 41),
                 # 可添加更多红色阈值
             ],
             'green': [
                 (17, 75, -121, -16, -22, 67),
-                (6, 86, -75, -17, -74, 100),
-                (24, 62, -78, -17, 23, 127),
+                (6, 86, -75, -17, -74, 72),
+                (24, 62, -78, -17, 23, 72),
             ],
             'blue': [
-                (0, 100, -128, 64, -128, -11),
+                (0, 80, -128, 64, -100, -11),
                 (3, 62, -85, 57, -87, -11),
-                (0, 100, -128, 64, -128, -11),
+                (0, 80, -128, 64, -100, -11),
                 # 可添加更多蓝色阈值
             ]
         }
@@ -781,7 +781,7 @@ class MoveControl:
            self.__send_serial_msg(mode=Mode.down_1)
            print("兜底放置完成，爆炸物已放入排爆桶")
            time.sleep(1.0)
-           
+
            # 机械臂复位
            self.__send_serial_msg(mode=Mode.arm_turn_back)
            print("机械臂已回转到复位位置")
@@ -821,11 +821,13 @@ class MoveControl:
         #     return False
 
 
-        self.set_distance(y=-0.01)
-        time.sleep(1.0)
+        # self.set_distance(y=-0.01)
+        # time.sleep(1.0)
         self.__send_serial_msg(mode=Mode.down_1)
         print("爆炸物已放入排爆桶")
-        time.sleep(1.0)
+        time.sleep(1.5)
+        self.set_distance(y=-0.02)
+        time.sleep(0.5)
         self.__send_serial_msg(mode=Mode.arm_turn_back)
         print("机械臂已回转到复位位置")
         time.sleep(1.0)
@@ -840,13 +842,13 @@ class MoveControl:
         """
         #反恐任务移动
         self.set_distance(x=0.5)
-        time.sleep(1.0)
+        time.sleep(0.5)
         self.set_distance(x=0.5)
-        time.sleep(1.0)
+        time.sleep(0.5)
         self.set_distance(x=0.51)
-        time.sleep(0.8)
-        self.set_distance(y=-0.01)
-        time.sleep(1.0)
+        time.sleep(0.5)
+        # self.set_distance(y=-0.01)
+        # time.sleep(1.0)
 
         # 扩展反恐任务专用颜色阈值 - 每个颜色4组阈值
         anti_terror_color_thresholds = {
@@ -1147,7 +1149,7 @@ class MoveControl:
         # 对准后发射激光
         if aligned:
             try:
-                self.move_in_mm(x=8)
+                self.move_in_mm(x=10)
                 time.sleep(0.5)
                 self.__send_serial_msg(mode=Mode.anti_terror)
                 time.sleep(1.0)
@@ -1186,21 +1188,21 @@ class MoveControl:
         """
         print(f"开始救援任务 - 目标形状: {self.shape_params[shape_code][0]}")
 
-        #移动到救援区
-        # self.set_distance(y=-0.04)
-        # time.sleep(1.0)  # 等待位置稳定
-        # self.rotate(-0.005)
+        # #移动到救援区
+        # # self.set_distance(y=-0.04)
+        # # time.sleep(1.0)  # 等待位置稳定
+        # # self.rotate(-0.005)
         self.set_distance(y=-0.04)
-        time.sleep(1.0)  # 等待位置稳定
+        time.sleep(0.5)
         self.turn_right()
         time.sleep(1.0)  # 等待位置稳定
         # self.set_distance(y=0.04)
         # time.sleep(1.0)  # 等待位置稳定
         self.set_distance(x=0.64)
-        time.sleep(1.0)  # 等待位置稳定
+        time.sleep(0.5)
         self.set_distance(x=0.21)
-        time.sleep(1.0)  # 等待位置稳定
-        
+        time.sleep(0.5)
+
 
         # 阶段1：初始化任务码
         task_code = f"00{shape_code}"  # 前两位保留位
@@ -1223,7 +1225,7 @@ class MoveControl:
         # 重置搜索偏移量
         self.rescue_search_offset = 0
         attempt = 0
-        
+
         # 新增：记录初始位置和微调距离
         initial_position = 0  # 假设初始位置为0
         fine_tune_displacement = 0  # 记录微调移动的总距离
@@ -1272,10 +1274,10 @@ class MoveControl:
                                 move_x = int(round(dx_clamped * move_scale))
                                 move_y = int(round(dy_clamped * move_scale))
                                 print(f"收到偏移量: raw(dx,dy)=({dx},{dy}) -> clamp(dx,dy)=({dx_clamped},{dy_clamped}),实际移动: x={move_x}, y={move_y}")
-                                
+
                                 # 新增：记录微调移动距离
                                 fine_tune_displacement += move_x
-                                
+
                                 # ====== 新增：5mm以内不移动 ======
                                 if abs(dx_clamped) <= 3:
                                     print("偏移量在5mm以内，无需移动，直接回DONE")
@@ -1308,20 +1310,29 @@ class MoveControl:
                     attempt += 1
             elif confirmation == '0':  # 不匹配
                 print("形状不匹配，执行系统化搜索...")
-                # 系统性搜索
+
+                # 如果是最后一次搜索（attempt=2），直接跳出循环进入返回逻辑
+                if attempt == search_params['max_steps'] - 1:
+                    print("第3次搜索未找到目标，停止移动，准备返回初始位置")
+                    attempt += 1
+                    break  # 立即跳出循环，不再执行移动
+
+                # 只有前2次搜索才执行移动
                 current_step = int(search_params['step'] * (search_params['expand_ratio']**attempt))
                 print(f"第{attempt+1}次搜索，步长: {current_step}mm")
-                self.rescue_search_offset += current_step  # 记录正向移动距离
+                self.rescue_search_offset += current_step
 
-                # 停止检测（严格时序控制）
+                # 停止检测
                 if not self.__send_shape_detection_cmd(start=False):
                     print("停止检测指令发送失败")
                     return False
-                time.sleep(0.3)  # 确保指令完全发送
-                # 执行移动
+                time.sleep(0.3)
+
+                # 执行移动（仅限前2次搜索）
                 print(f"移动 {current_step} mm 进行搜索")
                 self.move_in_mm(x=current_step)
-                time.sleep(0.3)  # 等待移动完成
+                time.sleep(0.3)
+
                 # 重新启动检测
                 if not self.__send_shape_detection_cmd(start=True):
                     print("重启检测失败")
@@ -1329,41 +1340,21 @@ class MoveControl:
 
                 attempt += 1
 
-        # 新增：如果第3次搜索都找不到物料，返回初始位置重新开始
-        print("第3次搜索未找到目标，返回初始位置重新开始")
-        
-        # 计算需要返回的总距离 = 搜索总偏移量 + 微调总距离
-        total_return_distance = self.rescue_search_offset + fine_tune_displacement
-        
-        if total_return_distance != 0:
-            print(f"返回初始位置，移动距离: {-total_return_distance}mm")
-            
-            # 分步返回，避免单次移动距离过大
-            max_step = 500  # 单次最大返回距离
-            remaining_distance = abs(total_return_distance)
-            direction = -1 if total_return_distance > 0 else 1
-            
-            while remaining_distance > 0:
-                step = min(remaining_distance, max_step)
-                actual_step = direction * step
-                
-                print(f"单步返回: {actual_step}mm")
-                self.set_distance(x=(actual_step/1000+0.08))
-                time.sleep(1.0)  # 等待移动完成
-                
-                remaining_distance -= step
-            
-            # 重置位移记录
-            self.rescue_search_offset = 0
-            fine_tune_displacement = 0
-            
-            print("已返回初始位置，重新开始救援任务")
-            
-            # 重新开始救援任务（递归调用）
-            return self.complete_rescue_task(shape_code)
-        else:
-            print("无需移动，已在初始位置")
-            return False
+         # 第3次搜索完成仍未定位到目标 -> 直接执行兜底抓取（不在此处返回基地）
+        print("第3次搜索完成，未找到目标或识别结果非目标，执行兜底抓取")
+
+        # 尝试停止形状检测（容错）
+        if not self.__send_shape_detection_cmd(start=False):
+            print("停止检测指令发送失败，继续执行兜底抓取")
+
+        grabbed = False
+        try:
+            grabbed = self.__execute_grab_sequence()
+            print("兜底抓取结果:", "成功" if grabbed else "失败")
+        except Exception as e:
+            print(f"兜底抓取异常: {e}")
+            grabbed = False
+        return grabbed
 
 
     def return_to_base(self):
@@ -1444,29 +1435,30 @@ class MoveControl:
         time.sleep(1.0)
         self.turn_left()
         time.sleep(1.0)
-        self.rotate(-0.01)
-        time.sleep(0.5)
+        # self.rotate(-0.01)
+        # time.sleep(0.5)
         self.move_in_mm(x=40)
-        time.sleep(1.0)
+        time.sleep(0.5)
         self.move_in_mm(y=-80)
-        time.sleep(1.0)
+        time.sleep(0.5)
         self.set_distance(x=0.80)
-        time.sleep(1.0)
-        self.set_distance(y=-0.01)
+        time.sleep(0.5)
+        self.set_distance(y=-0.03)
+        time.sleep(0.5)
         self.turn_right()
         time.sleep(1.0)
         self.set_distance(y=0.02)
         time.sleep(0.5)
-        self.set_distance(0.90)
-        time.sleep(1.0)
+        self.set_distance(0.89)
+        time.sleep(0.5)
         self.move_in_mm(y=-30)
-        time.sleep(1.0)
+        time.sleep(0.5)
         self.turn_right()
         time.sleep(1.0)
         self.set_distance(y=0.07)
-        time.sleep(1.0)
+        time.sleep(0.5)
         self.set_distance(x=0.51)
-        time.sleep(1.0)
+        time.sleep(0.5)
 
 
         # 解析任务码
