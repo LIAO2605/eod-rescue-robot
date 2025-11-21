@@ -497,7 +497,7 @@ void MOTOR_Displacement(int16_t x_cm,int16_t y_cm)
 	temp=max_Return(x_cm,y_cm);
 	//     3200        x/a = 78/3200     
 	distance=temp*101.19;  //ÊäÈëµÄÊÇcm 
-	MSD_Move(distance,12,12,20);
+	MSD_Move(distance,8,8,20);
 }
 /********************
 º¯Êý¹¦ÄÜ : ´¦ÀíÐ¡³µ½Ç¶Èº¯Êý
@@ -508,7 +508,7 @@ void MOTOR_Angle(int8_t angle)
 {
 	MOTOR_TURN(angle);
 	angle_temp = abs_int(angle*27);
-	MSD_Move(angle_temp,10,10,20);
+	MSD_Move(angle_temp,8,8,18);
 }
 /********************
 º¯Êý¹¦ÄÜ : ´¦ÀíÐ¡³µ½Ç¶Èº¯Êý
@@ -522,7 +522,7 @@ void MOTOR_Angle_micro(float angle1)                               //·Å´óÊ®±¶ºóµ
 //	printf("floatÐÍ£º%fÕûÐÍ£º%d",angle1,angle2);
 	MOTOR_TURN(angle2);
 	angle_temp = abs_int(angle2*4);
-	MSD_Move(angle_temp,8,8,20);
+	MSD_Move(angle_temp,8,8,18);
 }
 /********************
 º¯Êý¹¦ÄÜ : ´¦ÀíÐ¡³µÎ»ÒÆº¯Êý
@@ -568,10 +568,10 @@ void uart_handle(void)
 	{
 		case 0x01:  //xÎ»ÒÆ
 		{
-			gyro_update(); 
-			delay_ms(50);
-	    gyro_update();
-			delay_ms(50);
+//			gyro_update(); 
+//			delay_ms(50);
+//	    gyro_update();
+//			delay_ms(50);
 			x_dis = ((Serial_RXPacket[1]<<8)+ Serial_RXPacket[2]);
 			stepPosition=0;
 			MOTOR_Displacement(x_dis,0);
@@ -585,7 +585,7 @@ void uart_handle(void)
 			delay_ms(100);
 			correction_angle = Z_Angle;
 			//¼ÓÈëÁË¶ÔÀï³Ì¼ÆÊý¾Ý½øÐÐ½ÃÕýµÄº¯Êý,¶ÔÎó²î½øÐÐÐ£Õý£¬È·±£¾«È·µ½0.¼¸¡ã
-			if (fabsf(correction_angle) > 0.05f)
+			if (fabsf(correction_angle) > 0.001f)
 			{
 //				printf("Ô­Ê¼Öµ£º%f",Z_Angle);
 				float correction_angle2=-correction_angle;
@@ -599,6 +599,9 @@ void uart_handle(void)
 					}
 				}
 			}
+			delay_ms(100);
+	    gyro_update();
+			
 			break;
 		}
 		case 0x02:  //yÎ»ÒÆ
@@ -613,6 +616,27 @@ void uart_handle(void)
 					break;
 				}
 			}
+			delay_ms(100);
+			correction_angle = Z_Angle;
+			//¼ÓÈëÁË¶ÔÀï³Ì¼ÆÊý¾Ý½øÐÐ½ÃÕýµÄº¯Êý,¶ÔÎó²î½øÐÐÐ£Õý£¬È·±£¾«È·µ½0.¼¸¡ã
+			if (fabsf(correction_angle) > 0.01f)
+			{
+//				printf("Ô­Ê¼Öµ£º%f",Z_Angle);
+				float correction_angle2=-correction_angle;
+				stepPosition=0;			
+				MOTOR_Angle_micro(correction_angle2);
+				while(1)
+				{
+					if(stepPosition == angle_temp)
+					{
+						break;
+					}
+				}
+			}
+			delay_ms(60);
+	    gyro_update();
+			
+			
 			break;
 		}		
 		case 0x03:  //½Ç¶È
@@ -696,6 +720,25 @@ void uart_handle(void)
 					break;
 				}
 			}
+			delay_ms(100);
+			correction_angle = Z_Angle;
+			//¼ÓÈëÁË¶ÔÀï³Ì¼ÆÊý¾Ý½øÐÐ½ÃÕýµÄº¯Êý,¶ÔÎó²î½øÐÐÐ£Õý£¬È·±£¾«È·µ½0.¼¸¡ã
+			if (fabsf(correction_angle) > 0.001f)
+			{
+//				printf("Ô­Ê¼Öµ£º%f",Z_Angle);
+				float correction_angle2=-correction_angle;
+				stepPosition=0;			
+				MOTOR_Angle_micro(correction_angle2);
+				while(1)
+				{
+					if(stepPosition == angle_temp)
+					{
+						break;
+					}
+				}
+			}
+			delay_ms(100);
+	    gyro_update();
 			break;
 		}		
 		case 0x06:  //°ÐÐÄÊ¶±ðy·½Ïò
@@ -730,6 +773,7 @@ void uart_handle(void)
 		case 0x0A: // 
 		{
 			//claw_put_block2();
+			Arm_Rotate12();
 			break;
 		}
 		case 0x0B: // µ÷Õû»úÐµ±Ûµ½¶þÎ¬Âë¸ß¶È
@@ -757,7 +801,12 @@ void uart_handle(void)
 		{
 			Arm_Rotate6();
 			break;
-		}			
+		}
+		case 0x10:
+		{
+			Arm_Rotate11();
+			break;
+		}
 		default:
 			break;
 	}
@@ -1074,11 +1123,11 @@ float adjust_float(float x,int8_t y)
 }
 int8_t determin_uart3(void)
 {
-	if ((Z_Angle<100)&&(Z_Angle>70))
+	if ((Z_Angle<100)&&(Z_Angle>79))
 	{
 		return 1;//100 80
 	}
-	else if ((Z_Angle>-100)&&(Z_Angle<-70))
+	else if ((Z_Angle>-100)&&(Z_Angle<-79))
 	{
 		return 1;
 	}	

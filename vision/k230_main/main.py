@@ -86,7 +86,7 @@ class MoveControl:
 
         # 新增救援任务相关变量
         self.rescue_search_offset = 0  # 累计搜索偏移量(mm)
-        self.RESCUE_BASE_DISTANCE = 1640  # 救援起点到基地的固定距离(mm)
+        self.RESCUE_BASE_DISTANCE = 1660  # 救援起点到基地的固定距离(mm)
 
         # 摄像头参数
         self.picture_width = 800
@@ -114,9 +114,23 @@ class MoveControl:
         # 绿色 (C80 MO Y100 KO) -> LAB阈值调整
         # 蓝色 (C100 MO YO KO) -> LAB阈值调整
         self.color_thresholds = {
-            'red': (2, 77, 11, 127, -9, 65),    # 红色
-            'green': (17, 75, -121, -16, -22, 67), # 绿色
-            'blue': (0, 100, -128, 64, -128, -11)    # 蓝色
+            'red': [
+                (2, 77, 11, 127, -9, 65),
+                (8, 87, 8, 120, -4, 99),
+                (6, 86, 8, 114, -16, 63),
+                # 可添加更多红色阈值
+            ],
+            'green': [
+                (17, 75, -121, -16, -22, 67),
+                (6, 86, -75, -17, -74, 100),
+                (24, 62, -78, -17, 23, 127),
+            ],
+            'blue': [
+                (0, 100, -128, 64, -128, -11),
+                (3, 62, -85, 57, -87, -11),
+                (0, 100, -128, 64, -128, -11),
+                # 可添加更多蓝色阈值
+            ]
         }
 
         # 形状参数 (根据俯视图的半径范围)
@@ -283,7 +297,9 @@ class MoveControl:
         """执行抓取动作序列"""
         try:
             print("形状匹配!")
+
             # 执行抓取动作
+            self.move_in_mm(x=8)
             self.__send_serial_msg(mode=Mode.grub_3)
             print("救援目标抓取成功!")
             time.sleep(1.0)
@@ -291,6 +307,8 @@ class MoveControl:
             self.__send_serial_msg(mode=Mode.down_2)
             print("机械臂抓住人质抬起!")
             time.sleep(1.0)
+            self.set_distance(y=-0.03)
+            time.sleep(0.5)
             return True
         except Exception as e:
             print(f"抓取执行失败: {e}")
@@ -324,7 +342,7 @@ class MoveControl:
     # 基本运动控制 ========================================
 
     def set_distance(self, x: float = 0, y: float = 0):
-        """距离控制 (单位:厘米)"""
+        """距离控制 (单位:米)"""
         if abs(x) > 0:
             x_dis = int(x * 100)
             self.__send_serial_msg(mode=Mode.x_distance, x_dis=x_dis)
@@ -410,6 +428,7 @@ class MoveControl:
         :param interval: 重试间隔(秒)
         :return: (中心x, 中心y, 宽度, 高度) 或 None
         """
+        thresholds = self.color_thresholds[target_color]
         for attempt in range(retry):
             img = self.sensor.snapshot(chn=CAM_CHN_ID_0)
             display_img = img.copy()  # 创建用于显示的副本
@@ -418,35 +437,29 @@ class MoveControl:
             img = img.histeq()  # 直方图均衡化增强对比度
             img = img.gaussian(1)  # 高斯模糊降噪
 
-            blobs = img.find_blobs([self.color_thresholds[target_color]],
-                                  pixels_threshold=3000,  # 降低像素阈值
-                                  area_threshold=4000,    # 降低面积阈值
-                                  merge=True,margin=10)
+            for idx, th in enumerate(thresholds):
+                blobs = img.find_blobs([th],
+                                    pixels_threshold=3000,
+                                    area_threshold=4000,
+                                    merge=True, margin=10)
 
-            if blobs:
-                # 选择最接近画面中心的blob
-                center_x = self.picture_width // 2
-                center_y = self.picture_height // 2
-
-                def distance_to_center(b):
-                    return math.sqrt((b.cx() - center_x)**2 + (b.cy() - center_y)**2)
-
-                closest_blob = min(blobs, key=distance_to_center)
-
-                # 绘制识别结果
-                display_img.draw_rectangle(closest_blob.rect())
-                display_img.draw_cross(closest_blob.cx(), closest_blob.cy())
-                Display.show_image(display_img)
-                print(f"成功识别目标颜色：{target_color}")
-                return (closest_blob.cx(), closest_blob.cy(),
-                        closest_blob.w(), closest_blob.h())
-            else:
-                # 即使没有检测到目标，也显示画面
-                Display.show_image(display_img)
-                if attempt < retry - 1:
-                    print(f"识别失败，第 {attempt+1}/{retry} 次重试...")
-                    time.sleep(interval)
-
+                if blobs:
+                    center_x = self.picture_width // 2
+                    center_y = self.picture_height // 2
+                    def distance_to_center(b):
+                        return math.sqrt((b.cx() - center_x)**2 + (b.cy() - center_y)**2)
+                    closest_blob = min(blobs, key=distance_to_center)
+                    display_img.draw_rectangle(closest_blob.rect())
+                    display_img.draw_cross(closest_blob.cx(), closest_blob.cy())
+                    Display.show_image(display_img)
+                    print(f"成功识别目标颜色：{target_color}，使用第{idx+1}组阈值")
+                    return (closest_blob.cx(), closest_blob.cy(),
+                            closest_blob.w(), closest_blob.h())
+            # 如果所有阈值都没识别到
+            Display.show_image(display_img)
+            if attempt < retry - 1:
+                print(f"识别失败，第 {attempt+1}/{retry} 次重试...（已切换所有阈值）")
+                time.sleep(interval)
         print(f"多次识别失败: {target_color}")
         return None
 
@@ -505,7 +518,7 @@ class MoveControl:
         print(f"多次尝试未检测到{shape_name}形状")
         return None
 
-    def align_to_target(self, target_color, threshold=4):  # 增大阈值到30像素
+    def align_to_target(self, target_color, threshold=2):  # 增大阈值到30像素
         img_center_x = self.picture_width // 2
         # 计算图像中心点的x坐标（图像宽度除以2）
 
@@ -525,8 +538,8 @@ class MoveControl:
         # 打印开始对准的提示信息
 
         # 初始检测
-        target_pos = self.detect_color_object(target_color, retry=50)
-        # 检测目标颜色物体的位置，最多重试10次
+        target_pos = self.detect_color_object(target_color, retry=30)
+        # 检测目标颜色物体的位置，最多重试20次
 
         if not target_pos:
             print("初始位置未发现目标")
@@ -577,7 +590,7 @@ class MoveControl:
             # 等待0.6秒，确保移动动作完成
 
             # 重新检测
-            new_pos = self.detect_color_object(target_color, retry=50)
+            new_pos = self.detect_color_object(target_color, retry=30)
             # 再次检测目标位置，最多重试50次
             print(f"重新检测目标位置: {new_pos}")
 
@@ -650,6 +663,43 @@ class MoveControl:
         else:
             print(f"未知区域: {zone_name}")
 
+    def detect_any_color(self, retry=10, interval=0.2):
+            """
+            在单帧或多帧中检测任意已配置颜色。
+            返回第一个检测到的颜色和位置信息： (color_name, cx, cy, w, h) 或 None
+            """
+            for attempt in range(retry):
+                img = self.sensor.snapshot(chn=CAM_CHN_ID_0)
+                proc = img.histeq()
+                proc = proc.gaussian(1)
+                display = img.copy()
+                # 逐颜色、逐阈值检测
+                for color_name, th_list in self.color_thresholds.items():
+                    for idx, th in enumerate(th_list):
+                        blobs = proc.find_blobs([th],
+                                                pixels_threshold=3000,
+                                                area_threshold=4000,
+                                                merge=True, margin=10)
+                        if blobs:
+                            # 选最近中心的 blob
+                            center_x = self.picture_width // 2
+                            center_y = self.picture_height // 2
+                            def distance_to_center(b):
+                                return (b.cx() - center_x)**2 + (b.cy() - center_y)**2
+                            closest = min(blobs, key=distance_to_center)
+                            display.draw_rectangle(closest.rect())
+                            display.draw_cross(closest.cx(), closest.cy())
+                            Display.show_image(display)
+                            print(f"检测到颜色 {color_name}，使用第{idx+1}组阈值")
+                            return (color_name, closest.cx(), closest.cy(), closest.w(), closest.h())
+                # 未检测到，显示画面并重试
+                Display.show_image(display)
+                if attempt < retry - 1:
+                    print(f"未检测到任何颜色，重试 {attempt+1}/{retry}")
+                    time.sleep(interval)
+            print("多次尝试未检测到任意颜色")
+            return None
+
     def complete_explosive_task(self, color_code):
         """
         完成排爆任务 (根据图5爆炸物示意图)
@@ -658,116 +708,129 @@ class MoveControl:
         """
         color_map = {1: 'red', 2: 'green', 3: 'blue'}
         target_color = color_map.get(color_code, 'red')
-
         print(f"开始排爆任务 - 目标颜色: {target_color}")
 
-        #排爆物
-        self.set_distance(x=0.5)
-        time.sleep(1.0)
-        self.set_distance(x=0.5)
-        time.sleep(1.0)
-        self.set_distance(x=0.64)
-        time.sleep(1.0)
-        self.move_in_mm(y=-41)
-        time.sleep(1.0)
-        self.turn_right()
-        time.sleep(1.0)
-        self.set_distance(x=0.90)
-        time.sleep(1.0)
-        self.move_in_mm(y=-40)
-        time.sleep(1.0)
-        self.turn_right()
-        time.sleep(1.0)
-        self.move_in_mm(y=36)
-        time.sleep(1.0)
-        self.set_distance(x=0.67)
-        time.sleep(1.0)
+        detected_objs = []
+        target_index = -1
+        grab_index = -1  # 记录抓取时是第几个排爆物
 
         self.__send_serial_msg(mode=Mode.adjust_height_color)
         print("机械臂转到识别排爆物位置!")
         time.sleep(1.0)  # 等待转向完成
 
-        # 尝试识别目标爆炸物
-        target_pos = self.detect_color_object(target_color, retry=20)
-
-        # 标记是否进行了系统性搜索，以及累计移动距离
-        searched = False
-        total_move = 0
-        last_search_dir = None  # 记录最后一次搜索方向
-
-        search_offset = 0.15
-        if not target_pos:
-            print("初始位置未发现目标，执行系统化搜索...")
-            for i in range(3):
-                # 向右搜索
-                self.set_distance(x=search_offset)
-                total_move += search_offset
-                searched = True
-                time.sleep(0.5)
-                target_pos = self.detect_color_object(target_color, retry=3)
-                if target_pos:
-                    print(f"搜索成功，在第{i+1}次右移发现目标")
-                    last_search_dir = 1
-                    break
-
-                # 向左搜索
-                self.set_distance(x=-2*search_offset)
-                total_move -= 2*search_offset
-                searched = True
-                time.sleep(0.5)
-                target_pos = self.detect_color_object(target_color, retry=3)
-                if target_pos:
-                    print(f"搜索成功，在第{i+1}次左移发现目标")
-                    last_search_dir = 2
-                    break
-
-                # 返回原始位置
-                self.set_distance(x=search_offset)
-                total_move = 0
-                search_offset += 30  # 扩大搜索范围
-
-        if not target_pos:
-            print("多次搜索未找到目标爆炸物!")
-            return False
-
-        # 对准目标
-        if self.align_to_target(target_color):
-            # 执行抓取动作
-            self.__send_serial_msg(mode=Mode.grub_1)
-            print("爆炸物抓取成功!")
-            time.sleep(1.0)  # 等待抓取完成
-
-            self.__send_serial_msg(mode=Mode.grub_2)
-            print("机械臂转到了排爆桶方向!")
-            time.sleep(1.0)  # 等待机械臂转到排爆桶方向
-
-            # 根据是否搜索决定是否需要移动回初始位置
-            if searched and total_move != 0 and last_search_dir:
-                # 根据最后一次搜索方向进行反向移动
-                if last_search_dir == 1:
-                    self.set_distance(x=-total_move)
-                    print(f"已回到初始位置（反向移动 { -total_move } mm, 方向: right）")
-                elif last_search_dir == 2:
-                    self.set_distance(x=abs(total_move))
-                    print(f"已回到初始位置（反向移动 { abs(total_move) } mm, 方向: left）")
-                time.sleep(1.0)  # 等待移动完成
+        # 依次识别和对准3个排爆物
+        for i in range(3):
+            print(f"识别并对准第{i+1}个排爆物...")
+            # 检测任意颜色（优先单帧内检测所有颜色）
+            detect_result = self.detect_any_color(retry=8, interval=0.2)
+            if not detect_result:
+                print(f"第{i+1}个排爆物未检测到任何颜色，移动到下一个")
+                detected_objs.append({'index': i+1, 'is_target': False})
             else:
-                print("初始位置已是中间，无需移动小车")
+                detected_color, cx, cy, w, h = detect_result
+                print(f"第{i+1}个排爆物检测到颜色: {detected_color}，开始对准...")
+                # 对准检测到的颜色
+                if self.align_to_target(detected_color):
+                    print(f"第{i+1}个排爆物对准成功")
+                    # 对准成功后判断是否为目标颜色
+                    if detected_color == target_color:
+                        print(f"第{i+1}个排爆物是目标排爆物，准备抓取")
+                        detected_objs.append({'index': i+1, 'is_target': True})
+                        target_index = i
+                        grab_index = i
+                        break
+                    else:
+                        print(f"第{i+1}个排爆物不是目标颜色（{detected_color}），继续搜索")
+                        detected_objs.append({'index': i+1, 'is_target': False})
+                else:
+                    print(f"第{i+1}个排爆物对准失败，跳过")
+                    detected_objs.append({'index': i+1, 'is_target': False})
 
-            self.set_distance(y=-0.02)
-            time.sleep(1.0)  # 调整位置，确保对准排爆桶
+            # 移动到下一个排爆物（第1、2个识别后才移动）
+            if i < 2:
+                self.set_distance(x=0.15)
+                print(f"移动到下一个排爆物位置")
+                time.sleep(1.0)
 
-            # 放置爆炸物
-            self.__send_serial_msg(mode=Mode.down_1)
-            print("爆炸物已放入排爆桶")
-            time.sleep(1.0)  # 等待放置完成
+        if target_index == -1:
+           print("未找到目标排爆物，任务失败")
+           # 兜底策略：未找到目标颜色时，抓取当前位置（假设为第三个），将其移到2号位并放置
+           print("未找到目标排爆物，执行兜底抓取并放置到2号位")
+           # 设定为第三个位置抓取
+           grab_index = 2
 
-            self.__send_serial_msg(mode=Mode.arm_turn_back)
-            print("机械臂已回转到复位位置")
-            time.sleep(1.0)  # 等待回转完成
-            
-            return True
-        return False
+           # 直接抓取（尝试）
+           self.__send_serial_msg(mode=Mode.grub_1)
+           print("兜底抓取：已尝试抓取当前位置排爆物")
+           time.sleep(1.0)
+
+           # 调整机械臂到放置方向
+           self.__send_serial_msg(mode=Mode.grub_2)
+           print("机械臂转到放置方向")
+           time.sleep(1.0)
+
+           # 将物体移动到2号位（从第3位左移到第2位）
+           move_to_2nd = -0.15
+           print(f"移动到2号位，位移: {move_to_2nd} m")
+           self.set_distance(x=move_to_2nd)
+           time.sleep(1.0)
+
+           # 微调纵向并放置
+        #    self.set_distance(y=-0.02)
+           time.sleep(1.0)
+           self.__send_serial_msg(mode=Mode.down_1)
+           print("兜底放置完成，爆炸物已放入排爆桶")
+           time.sleep(1.0)
+           
+           # 机械臂复位
+           self.__send_serial_msg(mode=Mode.arm_turn_back)
+           print("机械臂已回转到复位位置")
+           time.sleep(1.0)
+           self.set_distance(y=-0.02)
+           time.sleep(0.5)
+           # 返回成功以便继续后续任务（如反恐）
+           return True
+
+        print(f"目标排爆物在第{target_index+1}个位置")
+
+        self.__send_serial_msg(mode=Mode.grub_1)
+        print("爆炸物抓取成功!")
+        time.sleep(1.0)
+        self.__send_serial_msg(mode=Mode.grub_2)
+        print("机械臂转到了排爆桶方向!")
+        time.sleep(1.0)
+
+        # 计算回到2号位需要移动的距离
+        move_to_2nd = 0
+        if grab_index == 0:
+            move_to_2nd = 0.15
+            print("目标在第1个，右移到2号位放球")
+        elif grab_index == 2:
+            move_to_2nd = -0.15
+            print("目标在第3个，左移到2号位放球")
+        else:
+            print("目标在第2个，直接放球")
+
+        if move_to_2nd != 0:
+            self.set_distance(x=move_to_2nd)
+            time.sleep(1.0)
+
+        # # 对准2号位排爆物
+        # if not self.align_to_target(target_color):
+        #     print("放球前对准2号位失败，任务终止")
+        #     return False
+
+
+        self.set_distance(y=-0.01)
+        time.sleep(1.0)
+        self.__send_serial_msg(mode=Mode.down_1)
+        print("爆炸物已放入排爆桶")
+        time.sleep(1.0)
+        self.__send_serial_msg(mode=Mode.arm_turn_back)
+        print("机械臂已回转到复位位置")
+        time.sleep(1.0)
+        return True
+
 
     def complete_anti_terror_task(self, color_code):
         """
@@ -775,83 +838,115 @@ class MoveControl:
         :param color_code: 靶标颜色 (1:红, 2:绿, 3:蓝)
         :return: 是否成功
         """
-        # 反恐任务专用颜色阈值
+        #反恐任务移动
+        self.set_distance(x=0.5)
+        time.sleep(1.0)
+        self.set_distance(x=0.5)
+        time.sleep(1.0)
+        self.set_distance(x=0.51)
+        time.sleep(0.8)
+        self.set_distance(y=-0.01)
+        time.sleep(1.0)
+
+        # 扩展反恐任务专用颜色阈值 - 每个颜色4组阈值
         anti_terror_color_thresholds = {
-            'red':(29, 41, 30, 127, 4, 127),    # 红色
-            'green': (9, 86, -61, -27, 35, -36), # 绿色
-            'blue': (32, 47, -20, 11, -128, -29)  # 蓝色
+            'red': [
+                (99, 4, 96, 20, 120, -25),    # 第1组红色阈值
+                (25, 45, 25, 127, 0, 127),    # 第2组红色阈值
+                (35, 95, 122, 22, 120, 6),    # 第3组红色阈值
+                (32, 88, 90, 28, 95, -5)      # 第4组红色阈值
+            ],
+            'green': [
+                (9, 86, -61, -27, 35, -36),   # 第1组绿色阈值
+                (5, 90, -65, -20, 30, -40),   # 第2组绿色阈值
+                (10, 80, -60, -30, 40, -30),  # 第3组绿色阈值
+                (0, 100, -70, -10, 20, -50)   # 第4组绿色阈值
+            ],
+            'blue': [
+                (38, 69, 19, -37, -97, -13),  # 第1组蓝色阈值
+                (30, 50, -25, 15, -128, -20), # 第2组蓝色阈值
+                (50, 72, 127, -36, -73, -1),  # 第3组蓝色阈值
+                (50, 66, 21, -55, -83, -1)    # 第4组蓝色阈值
+            ]
         }
 
         color_map = {1: 'red', 2: 'green', 3: 'blue'}
         target_color = color_map.get(color_code, 'red')
         print(f"开始反恐任务 - 目标颜色: {target_color}")
 
-        # 移动到反恐区
-        self.set_distance(x=0.5)
-        time.sleep(1.0)  # 等待位置稳定
-        self.set_distance(x=0.5)
-        time.sleep(1.0)  # 等待位置稳定
-        self.set_distance(x=0.5)
-        time.sleep(1.0)  # 等待位置稳定
+        # 初始化位移记录变量
+        task_displacement = 0  # 记录任务过程中的位移（单位：毫米）
 
         self.__send_serial_msg(mode=Mode.adjust_height_light)
         print("机械臂已调整到靶心识别高度")
-        time.sleep(1.0)  # 等待抬升完成
+        time.sleep(1.0)
 
         # 初始化对准参数
         img_center_x = self.picture_width // 2
         img_center_y = self.picture_height // 2
-        alignment_threshold = 40  # 像素对准阈值
+        alignment_threshold = 7
         align_start_time = time.ticks_ms()
         stable_count = 0
-        max_stable_count = 3  # 稳定确认次数
+        max_stable_count = 3
+
+        # 新增：记录每个颜色成功使用的阈值索引
+        success_thresholds = {
+            'red': None,
+            'green': None,
+            'blue': None
+        }
 
         print(f"开始对准 {target_color} 靶心...")
 
         # 主对准循环
         aligned = False
-        while True:
+        search_attempt = 0
+        max_search_attempts = 15
+
+        while search_attempt < max_search_attempts:
             # 获取当前图像
             img = self.sensor.snapshot(chn=CAM_CHN_ID_0)
             display_img = img.copy()
 
             # 存储检测到的颜色区域
             color_areas = {}
+            target_found = False
+            threshold_index = -1
 
-            # 检测所有颜色的圆环区域
-            for color_name, color_threshold in anti_terror_color_thresholds.items():
+            # 检查是否已经有成功的阈值
+            if success_thresholds[target_color] is not None:
+                # 使用之前成功的阈值
+                threshold_idx = success_thresholds[target_color]
+                color_threshold = anti_terror_color_thresholds[target_color][threshold_idx]
+                print(f"使用之前成功的第{threshold_idx + 1}组{target_color}阈值")
+
                 # 检测特定颜色的区域
                 blobs = img.find_blobs([color_threshold],
-                                      pixels_threshold=1500,
-                                      area_threshold=500,
-                                      merge=True)
+                                    pixels_threshold=1500,
+                                    area_threshold=500,
+                                    merge=True)
 
                 if blobs:
                     # 检查每个区域是否为圆形
                     valid_blobs = []
                     for blob in blobs:
-                        # 计算宽高比
                         w = blob.w()
                         h = blob.h()
 
-                        # 添加尺寸限制
+                        # 尺寸限制
                         min_size = 20
-                        max_size = 600
+                        max_size = 350
 
-                        # 跳过太小或太大的区域
                         if w < min_size or h < min_size:
                             continue
                         if w > max_size or h > max_size:
                             continue
 
-                        # 添加面积限制
-                        if blob.area() > 35000:
+                        if blob.area() > 25000:
                             continue
 
                         aspect_ratio = w / h if h != 0 else 1.0
-
-                        # 更宽松的圆形检测条件
-                        if 0.7 <= aspect_ratio <= 1.4:
+                        if 0.7 <= aspect_ratio <= 1.3:
                             valid_blobs.append(blob)
 
                     if valid_blobs:
@@ -860,53 +955,144 @@ class MoveControl:
                             return math.sqrt((b.cx() - img_center_x)**2 + (b.cy() - img_center_y)**2)
 
                         closest_blob = min(valid_blobs, key=distance_to_center)
-                        color_areas[color_name] = closest_blob
+                        color_areas[target_color] = closest_blob
+                        threshold_index = threshold_idx
+                        target_found = True
+                    else:
+                        print("使用成功阈值但未找到有效区域，尝试重新搜索所有阈值")
+                        # 重置成功阈值，重新尝试所有阈值
+                        success_thresholds[target_color] = None
+                else:
+                    print("使用成功阈值但未找到任何区域，尝试重新搜索所有阈值")
+                    # 重置成功阈值，重新尝试所有阈值
+                    success_thresholds[target_color] = None
 
-                        # 在显示图像上绘制
-                        color_val = (255, 0, 0) if color_name == 'red' else (
-                            (0, 255, 0) if color_name == 'green' else (0, 0, 255))
+            # 如果没有成功阈值或成功阈值失效，尝试所有阈值
+            if not target_found:
+                # 快速切换阈值检测
+                for threshold_idx, color_threshold in enumerate(anti_terror_color_thresholds[target_color]):
+                    print(f"尝试第{threshold_idx + 1}组{target_color}阈值")
 
-                        # 绘制圆形轮廓
-                        display_img.draw_ellipse(
-                            closest_blob.x() + closest_blob.w() // 2,
-                            closest_blob.y() + closest_blob.h() // 2,
-                            closest_blob.w() // 2,
-                            closest_blob.h() // 2,
-                            0, 0, 360,
-                            color=color_val, thickness=2
-                        )
+                    # 检测特定颜色的区域
+                    blobs = img.find_blobs([color_threshold],
+                                        pixels_threshold=1500,
+                                        area_threshold=500,
+                                        merge=True)
+
+                    if blobs:
+                        # 检查每个区域是否为圆形
+                        valid_blobs = []
+                        for blob in blobs:
+                            w = blob.w()
+                            h = blob.h()
+
+                            # 尺寸限制
+                            min_size = 20
+                            max_size = 350
+
+                            if w < min_size or h < min_size:
+                                continue
+                            if w > max_size or h > max_size:
+                                continue
+
+                            if blob.area() > 25000:
+                                continue
+
+                            aspect_ratio = w / h if h != 0 else 1.0
+                            if 0.7 <= aspect_ratio <= 1.3:
+                                valid_blobs.append(blob)
+
+                        if valid_blobs:
+                            # 选择最接近画面中心的圆形区域
+                            def distance_to_center(b):
+                                return math.sqrt((b.cx() - img_center_x)**2 + (b.cy() - img_center_y)**2)
+
+                            closest_blob = min(valid_blobs, key=distance_to_center)
+                            color_areas[target_color] = closest_blob
+                            threshold_index = threshold_idx
+                            target_found = True
+                            # 记录成功的阈值
+                            success_thresholds[target_color] = threshold_idx
+                            print(f"找到有效阈值: 第{threshold_idx + 1}组{target_color}阈值")
+                            break  # 找到目标后跳出阈值循环
+
+                    # 每组阈值尝试后短暂延迟
+                    time.sleep(0.1)
+
+            # 绘制目标区域和中心点
+            if target_found and target_color in color_areas:
+                target_blob = color_areas[target_color]
+                color_val = (255, 0, 0) if target_color == 'red' else (
+                    (0, 255, 0) if target_color == 'green' else (0, 0, 255))
+
+                # 绘制圆形区域
+                display_img.draw_ellipse(
+                    target_blob.x() + target_blob.w() // 2,
+                    target_blob.y() + target_blob.h() // 2,
+                    target_blob.w() // 2,
+                    target_blob.h() // 2,
+                    0, 0, 360,
+                    color=color_val, thickness=2
+                )
+
+                # 绘制中心点
+                center_x = target_blob.cx()
+                center_y = target_blob.cy()
+                display_img.draw_cross(center_x, center_y, color=color_val, size=10, thickness=2)
+
+                display_img.draw_string_advanced(10, 10, 20,
+                                            f"Threshold: {threshold_index + 1}",
+                                            color=(255, 255, 255))
+                display_img.draw_string_advanced(10, 40, 20,
+                                            f"Center: ({center_x}, {center_y})",
+                                            color=(255, 255, 255))
 
             # 绘制图像中心
             display_img.draw_cross(img_center_x, img_center_y, color=(255, 255, 255),
-                                  size=20, thickness=2)
+                                size=20, thickness=2)
 
             # 显示图像
             Display.show_image(display_img)
 
-            # 检查是否有目标颜色区域
-            if target_color not in color_areas:
-                print(f"未找到{target_color}色圆形区域，执行搜索模式...")
-                # 小幅度搜索
-                search_moves = [20, -40, 60]  # 减小搜索步长
-                for move_x in search_moves:
-                    self.move_in_mm(x=move_x)
-                    time.sleep(0.5)
-                    # 重新检测
-                    img = self.sensor.snapshot(chn=CAM_CHN_ID_0)
-                    # 简化的检测逻辑...
-                    # 如果找到目标，跳出搜索循环
-                    break
-                continue
+            # 检查是否找到目标颜色区域
+            if not target_found:
+                search_attempt += 1
+                print(f"第{search_attempt}次搜索: 所有阈值均未检测到{target_color}靶心")
 
-            # 获取目标颜色区域
+                if search_attempt < max_search_attempts:
+                    # 向前搜索移动
+                    search_distance = 40
+                    print(f"向前移动{search_distance}mm进行搜索")
+                    self.move_in_mm(x=search_distance)
+                    task_displacement += search_distance
+                    time.sleep(1.0)
+                    continue
+                else:
+                    print("多次搜索未找到目标，尝试默认位置移动")
+                    # 执行默认前进并转向
+                    print("向前移动10厘米")
+                    self.set_distance(y=3)
+                    time.sleep(1.0)
+                    print("向右转90度")
+                    self.turn_right()
+                    time.sleep(1.0)
+                    self.__send_serial_msg(mode=Mode.arm_turn_back)
+                    print("机械臂已回转到复位位置")
+                    time.sleep(1.0)
+                    return False
+
+            # 找到目标后的对准逻辑
             target_blob = color_areas[target_color]
+            center_x = target_blob.cx()
+            center_y = target_blob.cy()
+            dx = center_x - img_center_x
+            dy = center_y - img_center_y
 
-            # 计算偏移量（基于区域中心）
-            dx = target_blob.cx() - img_center_x
-            dy = target_blob.cy() - img_center_y
+            print(f"检测到圆形靶心，中心坐标: ({center_x}, {center_y})")
+            print(f"偏移量: dx={dx}, dy={dy}")
 
             # 检查是否对准
-            if abs(dx) <= alignment_threshold and abs(dy) <= alignment_threshold:
+            if abs(dx) <= alignment_threshold:
                 stable_count += 1
                 print(f"稳定状态 {stable_count}/{max_stable_count}")
 
@@ -915,31 +1101,29 @@ class MoveControl:
                     aligned = True
                     break
                 else:
-                    time.sleep(0.5)  # 等待稳定
+                    time.sleep(0.5)
                     continue
             else:
-                stable_count = 0  # 重置稳定计数器
+                stable_count = 0
 
-            print(f"偏移量: dx={dx}, dy={dy}")
+            print(f"使用第{threshold_index + 1}组阈值，偏移量: dx={dx}, dy={dy}")
 
-            # 动态计算移动比例（非线性调整）
+            # 动态计算移动比例
             distance = math.sqrt(dx**2 + dy**2)
-
             if distance > 150:
-                move_scale = 0.15  # 减小比例系数
+                move_scale = 0.15
             elif distance > 80:
                 move_scale = 0.08
             elif distance > 40:
                 move_scale = 0.04
-            else:  # 精细调整
-                move_scale = 0.02
+            else:
+                move_scale = max(0.03, 1.0 / abs(dx) if dx != 0 else 0.03)
 
             # 像素转毫米
-            move_x_mm = int(dx * move_scale)
-            move_y_mm = int(dy * move_scale)
+            move_x_mm = int(round(dx * move_scale))
+            move_y_mm = int(round(dy * move_scale))
 
-            # 限制单次最大移动量（减小最大移动量）
-            max_move = 15  # 从30减小到15
+            max_move = 15
             move_x_mm = max(min(move_x_mm, max_move), -max_move)
             move_y_mm = max(min(move_y_mm, max_move), -max_move)
 
@@ -948,329 +1132,42 @@ class MoveControl:
                 if abs(dx) > alignment_threshold:
                     print(f"X方向移动: {move_x_mm}mm")
                     self.move_in_mm(x=move_x_mm)
-
-                #if abs(dy) > alignment_threshold:
-                  #  print(f"Y方向移动: {move_y_mm}mm")
-                   # self.move_in_mm(y=move_y_mm)
+                    task_displacement += move_x_mm
 
             except Exception as e:
                 print(f"移动指令异常: {e}")
 
-            time.sleep(0.5)  # 等待系统稳定
+            time.sleep(0.5)
 
             # 超时处理
-            if time.ticks_diff(time.ticks_ms(), align_start_time) > 90000:  # 90秒超时
+            if time.ticks_diff(time.ticks_ms(), align_start_time) > 90000:
                 print("对准超时")
                 break
 
         # 对准后发射激光
         if aligned:
             try:
+                self.move_in_mm(x=8)
+                time.sleep(0.5)
                 self.__send_serial_msg(mode=Mode.anti_terror)
-                time.sleep(1.0)  # 等待机械臂转到发射位置
+                time.sleep(1.0)
                 print("机械臂转到发射位置!")
-                # 激光发射指令
-                # 将GPIO49设置为低电平（置零）
-                self.gpio49.low()  # 输出0V电平
+                self.gpio49.low()
                 print("激光已发射，反恐任务完成!")
-                time.sleep(5.0)  # 激光保持5秒
-                self.gpio49.high()  # 关闭激光，恢复为高电平
+                time.sleep(5.0)
+                self.gpio49.high()
                 time.sleep(1.0)
-                self.set_distance(x=-0.28)  # 后退15cm
-                time.sleep(1.0)
-                # ===== 修改：以第二个靶心为参考点向前移动 =====
-                # 1. 搜索并找到所有三个靶心
-                search_attempts = 0
-                max_search_attempts = 10
-                found_three_targets = False
-                all_targets = []
 
-                while not found_three_targets and search_attempts < max_search_attempts:
-                    search_attempts += 1
-                    print(f"搜索三个靶心，尝试 {search_attempts}/{max_search_attempts}")
+                # 计算剩余距离并移动到转弯处
+                remaining_distance = 750 - task_displacement
+                remaining_distance = remaining_distance / 1000.0
+                print(f"移动到转弯处，剩余距离: {remaining_distance*1000}mm")
+                self.set_distance(x=remaining_distance)
 
-                    # 获取图像
-                    img = self.sensor.snapshot(chn=CAM_CHN_ID_0)
-                    display_img = img.copy()
-                    img_center_x = img.width() // 2
-                    img_center_y = img.height() // 2
-
-                    # 存储检测到的所有靶心
-                    all_targets = []
-                    color_areas = {}
-
-                    # 使用与主任务相同的检测逻辑
-                    for color_name, color_threshold in anti_terror_color_thresholds.items():
-                        # 检测特定颜色的区域
-                        blobs = img.find_blobs([color_threshold],
-                                              pixels_threshold=1500,
-                                              area_threshold=500,
-                                              merge=True)
-
-                        if blobs:
-                            # 检查每个区域是否为圆形
-                            valid_blobs = []
-                            for blob in blobs:
-                                # 计算宽高比
-                                w = blob.w()
-                                h = blob.h()
-
-                                # 添加尺寸限制
-                                min_size = 20
-                                max_size = 600
-
-                                # 跳过太小或太大的区域
-                                if w < min_size or h < min_size:
-                                    continue
-                                if w > max_size or h > max_size:
-                                    continue
-
-                                # 添加面积限制
-                                if blob.area() > 35000:
-                                    continue
-
-                                aspect_ratio = w / h if h != 0 else 1.0
-
-                                # 更宽松的圆形检测条件
-                                if 0.7 <= aspect_ratio <= 1.4:
-                                    valid_blobs.append(blob)
-
-                            if valid_blobs:
-                                # 选择最接近画面中心的圆形区域
-                                def distance_to_center(b):
-                                    return math.sqrt((b.cx() - img_center_x)**2 + (b.cy() - img_center_y)**2)
-
-                                closest_blob = min(valid_blobs, key=distance_to_center)
-                                color_areas[color_name] = closest_blob
-
-                                # 添加到所有靶心列表
-                                all_targets.append({
-                                    'x': closest_blob.cx(),
-                                    'y': closest_blob.cy(),
-                                    'color': color_name
-                                })
-
-                                # 在显示图像上绘制
-                                color_val = (255, 0, 0) if color_name == 'red' else (
-                                    (0, 255, 0) if color_name == 'green' else (0, 0, 255))
-
-                                # 绘制圆形轮廓
-                                display_img.draw_ellipse(
-                                    closest_blob.x() + closest_blob.w() // 2,
-                                    closest_blob.y() + closest_blob.h() // 2,
-                                    closest_blob.w() // 2,
-                                    closest_blob.h() // 2,
-                                    0, 0, 360,
-                                    color=color_val, thickness=2
-                                )
-
-                    # 绘制图像中心
-                    display_img.draw_cross(img_center_x, img_center_y, color=(255, 255, 255),
-                                          size=20, thickness=2)
-
-                    # 显示图像
-                    Display.show_image(display_img)
-
-                    # 检查是否找到三个靶心
-                    if len(all_targets) >= 3:
-                        found_three_targets = True
-                        print("成功找到三个靶心")
-                        break
-                    else:
-                        # 未找到三个靶心，执行搜索模式
-                        move_x = 5  # 横向移动5mm
-                        print(f"未找到三个靶心，横向移动{5}mm")
-                        self.__send_serial_msg(mode=Mode.x_distance, x_dis=move_x)
-                        time.sleep(1.0)
-
-                if not found_three_targets:
-                    print("警告：多次尝试未检测到所有三个靶心，使用默认位置移动")
-                    # 默认前进并转向
-                    print("向前移动10厘米")
-                    self.set_distance(y=10)  # 前进10厘米
-                    time.sleep(1.0)
-                    print("向右转90度")
-                    self.turn_right()
-                    time.sleep(1.0)
-                    # 机械臂回转到复位位置
-                    self.__send_serial_msg(mode=Mode.arm_turn_back)
-                    print("机械臂已回转到复位位置")
-                    time.sleep(1.0)
-                    return True
-
-                # 2. 按照x坐标排序（从左到右）
-                sorted_targets = sorted(all_targets, key=lambda t: t['x'])
-
-                # 3. 获取第二个靶心（中间）
-                second_target = sorted_targets[1]  # 索引1表示第二个靶心
-                print(f"找到第二个靶心: x={second_target['x']}, y={second_target['y']}, color={second_target['color']}")
-
-                # 4. 开始对准第二个靶心
-                print("开始对准第二个靶心...")
-                aligned_to_second = False
-                alignment_threshold_second = 40  # 第二个靶心的对准阈值
-                max_align_attempts = 200
-                pixel_to_mm = 0.5  # 像素转毫米的比例系数
-
-                for align_attempt in range(max_align_attempts):
-                    print(f"对准第二个靶心尝试 {align_attempt+1}/{max_align_attempts}")
-
-                    # 获取当前图像
-                    img = self.sensor.snapshot(chn=CAM_CHN_ID_0)
-                    display_img = img.copy()
-                    img_center_x = img.width() // 2
-                    img_center_y = img.height() // 2
-
-                    # 重新检测所有靶心位置（确保准确性）
-                    all_targets = []
-                    for color_name, color_threshold in anti_terror_color_thresholds.items():
-                        blobs = img.find_blobs([color_threshold],
-                                              pixels_threshold=1500,
-                                              area_threshold=500,
-                                              merge=True)
-
-                        if blobs:
-                            # 检查每个区域是否为圆形
-                            valid_blobs = []
-                            for blob in blobs:
-                                # 计算宽高比
-                                w = blob.w()
-                                h = blob.h()
-
-                                # 添加尺寸限制
-                                min_size = 20
-                                max_size = 660
-
-                                # 跳过太小或太大的区域
-                                if w < min_size or h < min_size:
-                                    continue
-                                if w > max_size or h > max_size:
-                                    continue
-
-                                # 添加面积限制
-                                if blob.area() > 35000:
-                                    continue
-
-                                aspect_ratio = w / h if h != 0 else 1.0
-
-                                # 更宽松的圆形检测条件
-                                if 0.7 <= aspect_ratio <= 1.4:
-                                    valid_blobs.append(blob)
-
-                            if valid_blobs:
-                                # 选择最接近画面中心的圆形区域
-                                def distance_to_center(b):
-                                    return math.sqrt((b.cx() - img_center_x)**2 + (b.cy() - img_center_y)**2)
-
-                                closest_blob = min(valid_blobs, key=distance_to_center)
-
-                                # 添加到所有靶心列表
-                                all_targets.append({
-                                    'x': closest_blob.cx(),
-                                    'y': closest_blob.cy(),
-                                    'color': color_name
-                                })
-
-                    # 如果找不到三个靶心，跳过本次尝试
-                    if len(all_targets) < 3:
-                        print("警告：未检测到所有三个靶心，重新尝试")
-                        continue
-
-                    # 按照x坐标排序（从左到右）
-                    sorted_targets = sorted(all_targets, key=lambda t: t['x'])
-
-                    # 获取第二个靶心（中间）
-                    second_target = sorted_targets[1]
-
-                    # 在图像上标记所有靶心及其序号
-                    for i, target in enumerate(sorted_targets):
-                        # 绘制靶心轮廓
-                        color_val = (255, 0, 0) if target['color'] == 'red' else (
-                            (0, 255, 0) if target['color'] == 'green' else (0, 0, 255))
-
-                        # 绘制圆形轮廓（使用固定半径）
-                        display_img.draw_circle(target['x'], target['y'], 30, color=color_val, thickness=2)
-
-                        # 标记序号
-                        display_img.draw_string_advanced(
-                            target['x'],
-                            target['y'] - 50,
-                            20,  # 字体大小
-                            f"{i+1}",  # 序号 (1,2,3)
-                            color=color_val
-                        )
-
-                    # 标记第二个靶心特别处理
-                    display_img.draw_circle(second_target['x'], second_target['y'], 35, color=(255, 255, 0), thickness=3)
-                    display_img.draw_string_advanced(
-                        second_target['x'],
-                        second_target['y'] - 60,
-                        22,  # 字体大小
-                        "2",  # 序号2
-                        color=(255, 255, 0)
-                    )
-
-                    # 绘制图像中心
-                    display_img.draw_cross(img_center_x, img_center_y, color=(255, 255, 255),
-                                          size=30, thickness=2)
-
-                    # 显示图像
-                    Display.show_image(display_img)
-
-                    # 计算第二个靶心的偏移量
-                    dx_second = second_target['x'] - img_center_x
-                    dy_second = second_target['y'] - img_center_y
-
-                    # 检查是否对准
-                    if abs(dx_second) <= alignment_threshold_second and abs(dy_second) <= alignment_threshold_second:
-                        print("成功对准第二个靶心!")
-                        aligned_to_second = True
-                        break
-
-                    print(f"第二个靶心偏移: dx={dx_second}, dy={dy_second}")
-
-                    # 像素转毫米
-                    move_x_mm = int(dx_second * pixel_to_mm)
-                    move_y_mm = int(dy_second * pixel_to_mm)
-
-                    # 限制单次最大移动量
-                    max_move = 3
-                    move_x_mm = max(min(move_x_mm, max_move), -max_move)
-                    move_y_mm = max(min(move_y_mm, max_move), -max_move)
-
-                    # 发送移动指令
-                    try:
-                        if abs(dx_second) > alignment_threshold_second:
-                            print(f"X方向移动: {move_x_mm}mm")
-                            self.__send_serial_msg(mode=Mode.x_distance, x_dis=move_x_mm)
-
-                        #if abs(dy_second) > alignment_threshold_second:
-                           # print(f"Y方向移动: {move_y_mm}mm")
-                           # self.__send_serial_msg(mode=Mode.y_distance, y_dis=move_y_mm)
-
-                    except Exception as e:
-                        print(f"移动指令异常: {e}")
-
-                    time.sleep(1.0)  # 等待系统稳定
-
-                if not aligned_to_second:
-                    print("警告：未能对准第二个靶心，继续前进")
-
-                # 6. 向前移动10厘米
-                #print("向前移动10厘米")
-                #self.set_distance(y=10)  # 前进10厘米
-                #time.sleep(1.0)
-
-                # 7. 右转90度
-                # print("向右转90度")
-                # self.turn_right()
-                # time.sleep(1.0)
-
-                # 8. 机械臂回转到复位位置（在对准第二个靶心后执行）
+                # 机械臂回转到复位位置
                 self.__send_serial_msg(mode=Mode.arm_turn_back)
                 print("机械臂已回转到复位位置")
                 time.sleep(1.0)
-                # =========================================
 
                 return True
             except Exception as e:
@@ -1279,7 +1176,6 @@ class MoveControl:
         else:
             print("对准失败")
             return False
-
 
     def complete_rescue_task(self, shape_code):
         """
@@ -1291,20 +1187,20 @@ class MoveControl:
         print(f"开始救援任务 - 目标形状: {self.shape_params[shape_code][0]}")
 
         #移动到救援区
-        self.set_distance(x=0.55)
-        time.sleep(1.0)  # 等待位置稳定
+        # self.set_distance(y=-0.04)
+        # time.sleep(1.0)  # 等待位置稳定
+        # self.rotate(-0.005)
         self.set_distance(y=-0.04)
         time.sleep(1.0)  # 等待位置稳定
         self.turn_right()
         time.sleep(1.0)  # 等待位置稳定
+        # self.set_distance(y=0.04)
+        # time.sleep(1.0)  # 等待位置稳定
         self.set_distance(x=0.64)
         time.sleep(1.0)  # 等待位置稳定
-        self.set_distance(x=0.20)
-        time.sleep(1.0)
-        # self.set_distance(y=0.01)
-        # time.sleep(0.5)
-
-
+        self.set_distance(x=0.21)
+        time.sleep(1.0)  # 等待位置稳定
+        
 
         # 阶段1：初始化任务码
         task_code = f"00{shape_code}"  # 前两位保留位
@@ -1319,14 +1215,18 @@ class MoveControl:
 
         # 阶段3：形状识别循环 - 无限等待匹配结果
         search_params = {
-            'step': 130,        # 搜索步长(mm)
+            'step': 148,        # 搜索步长(mm)
             'max_steps': 3,    # 最大搜索次数
-            'expand_ratio': 1  # 每次扩大搜索范围的比例
+            'expand_ratio': 1   # 每次扩大搜索范围的比例
         }
 
         # 重置搜索偏移量
         self.rescue_search_offset = 0
         attempt = 0
+        
+        # 新增：记录初始位置和微调距离
+        initial_position = 0  # 假设初始位置为0
+        fine_tune_displacement = 0  # 记录微调移动的总距离
 
         while attempt < search_params['max_steps']:
             # 发送开始指令（带重试机制）
@@ -1361,22 +1261,33 @@ class MoveControl:
                                 elif distance > 80:
                                     move_scale = 0.1
                                 elif distance > 40:
-                                    move_scale = 0.05
+                                    move_scale = 0.07
                                 else:
                                     move_scale = 0.01
-                                move_x = int(dx * move_scale)
-                                move_y = int(dy * move_scale)
-                                # ====== 加入移动限制 ======
+                                # ====== 先限制偏移再计算移动量 ======
                                 max_move = 30
-                                dx = max(min(dx, max_move), -max_move)
-                                dy = max(min(dy, max_move), -max_move)
-                                print(f"收到偏移量: dx={dx}, dy={dy}，实际移动: x={move_x}, y={move_y}")
+                                dx_clamped = max(min(dx, max_move), -max_move)
+                                dy_clamped = max(min(dy, max_move), -max_move)
+                                # 先 clamp 再 scale，四舍五入为整数毫米
+                                move_x = int(round(dx_clamped * move_scale))
+                                move_y = int(round(dy_clamped * move_scale))
+                                print(f"收到偏移量: raw(dx,dy)=({dx},{dy}) -> clamp(dx,dy)=({dx_clamped},{dy_clamped}),实际移动: x={move_x}, y={move_y}")
+                                
+                                # 新增：记录微调移动距离
+                                fine_tune_displacement += move_x
+                                
                                 # ====== 新增：5mm以内不移动 ======
-                                if abs(dx) <= 5:
+                                if abs(dx_clamped) <= 3:
                                     print("偏移量在5mm以内，无需移动，直接回DONE")
                                     self.uart3.write(b'DONE\n')
                                 else:
-                                    self.move_in_mm(x=move_x)
+                                    # 同步执行 X 和 Y 方向的毫米级移动（按需分别调用）
+                                    if abs(move_x) > 0:
+                                        print(f"移动 X: {move_x} mm")
+                                        self.move_in_mm(x=move_x)
+                                    # if abs(move_y) > 0:
+                                    #     print(f"移动 Y: {-move_y} mm")
+                                    #     self.move_in_mm(y=-move_y)
                                     time.sleep(1.0)  # 等待移动完成
                                     self.uart3.write(b'DONE\n')
                                 continue  # 继续等待下一个指令或匹配结果
@@ -1418,8 +1329,41 @@ class MoveControl:
 
                 attempt += 1
 
-        print("多次搜索未找到目标")
-        return False
+        # 新增：如果第3次搜索都找不到物料，返回初始位置重新开始
+        print("第3次搜索未找到目标，返回初始位置重新开始")
+        
+        # 计算需要返回的总距离 = 搜索总偏移量 + 微调总距离
+        total_return_distance = self.rescue_search_offset + fine_tune_displacement
+        
+        if total_return_distance != 0:
+            print(f"返回初始位置，移动距离: {-total_return_distance}mm")
+            
+            # 分步返回，避免单次移动距离过大
+            max_step = 500  # 单次最大返回距离
+            remaining_distance = abs(total_return_distance)
+            direction = -1 if total_return_distance > 0 else 1
+            
+            while remaining_distance > 0:
+                step = min(remaining_distance, max_step)
+                actual_step = direction * step
+                
+                print(f"单步返回: {actual_step}mm")
+                self.set_distance(x=(actual_step/1000+0.08))
+                time.sleep(1.0)  # 等待移动完成
+                
+                remaining_distance -= step
+            
+            # 重置位移记录
+            self.rescue_search_offset = 0
+            fine_tune_displacement = 0
+            
+            print("已返回初始位置，重新开始救援任务")
+            
+            # 重新开始救援任务（递归调用）
+            return self.complete_rescue_task(shape_code)
+        else:
+            print("无需移动，已在初始位置")
+            return False
 
 
     def return_to_base(self):
@@ -1466,9 +1410,11 @@ class MoveControl:
         #移动到二维码区
         self.set_distance(x=0.65)
         time.sleep(1.0)
-        self.rotate(-90)
+        self.rotate(90)
         time.sleep(1.0)
-        self.set_distance(y=0.03)
+        self.set_distance(y=-0.04)
+        time.sleep(1.0)
+        self.set_distance(x=0.08)
         time.sleep(1.0)
 
         #将机械臂抬到二维码高度
@@ -1482,13 +1428,15 @@ class MoveControl:
         print("机械臂已回转到复位位置")
         time.sleep(1.0)  # 等待回转完成
 
-        self.set_distance(x=0.6)
+        self.set_distance(x=0.52)
         time.sleep(1.0)
-        self.turn_left()
+        self.set_distance(y=-0.02)
+        time.sleep(1.0)
+        self.turn_right()
         time.sleep(1.0)
         self.set_distance(x=0.04)
         time.sleep(1.0)
-        self.move_in_mm(y=-60)
+        self.move_in_mm(y=53)
         time.sleep(1.5)
         self.move_in_mm(x=90)
         time.sleep(1.0)
@@ -1496,11 +1444,28 @@ class MoveControl:
         time.sleep(1.0)
         self.turn_left()
         time.sleep(1.0)
+        self.rotate(-0.01)
+        time.sleep(0.5)
         self.move_in_mm(x=40)
         time.sleep(1.0)
-        self.move_in_mm(y=-100)
+        self.move_in_mm(y=-80)
         time.sleep(1.0)
-        self.set_distance(x=0.5)
+        self.set_distance(x=0.80)
+        time.sleep(1.0)
+        self.set_distance(y=-0.01)
+        self.turn_right()
+        time.sleep(1.0)
+        self.set_distance(y=0.02)
+        time.sleep(0.5)
+        self.set_distance(0.90)
+        time.sleep(1.0)
+        self.move_in_mm(y=-30)
+        time.sleep(1.0)
+        self.turn_right()
+        time.sleep(1.0)
+        self.set_distance(y=0.07)
+        time.sleep(1.0)
+        self.set_distance(x=0.51)
         time.sleep(1.0)
 
 

@@ -28,7 +28,15 @@ SHAPE_DETECT_PAUSED = 2    # 暂停状态
 
 current_state = SHAPE_DETECT_IDLE
 detection_count = 0        # 连续检测计数器
-CONFIRM_THRESHOLD = 10     # 需连续10次相同结果
+CONFIRM_THRESHOLD = 5     # 需连续10次相同结果
+
+# 新增：中心区域检测参数
+CENTER_REGION_WIDTH = 600
+CENTER_REGION_HEIGHT = 720
+CENTER_REGION_X1 = (1080 - CENTER_REGION_WIDTH) // 2  # 中心区域左边界
+CENTER_REGION_Y1 = (720 - CENTER_REGION_HEIGHT) // 2  # 中心区域上边界
+CENTER_REGION_X2 = CENTER_REGION_X1 + CENTER_REGION_WIDTH  # 中心区域右边界
+CENTER_REGION_Y2 = CENTER_REGION_Y1 + CENTER_REGION_HEIGHT  # 中心区域下边界
 
 # 新增：形状检测结果存储变量
 global labels, rescue_task_code, detected_shape
@@ -36,7 +44,7 @@ labels = []
 detected_shape = None
 rescue_task_code = None  # 存储接收到的救援任务号码
 
-display_mode="lcd"
+display_mode="lcd"     # lcd or hdmi
 if display_mode=="lcd":
     DISPLAY_WIDTH = ALIGN_UP(800, 16)
     DISPLAY_HEIGHT = 480
@@ -90,6 +98,18 @@ class ScopedTiming:
             elapsed_time = time.time_ns() - self.start_time
             print(f"{self.info} took {elapsed_time / 1000000:.2f} ms")
 
+# 新增：判断检测框是否在中心区域内
+def is_in_center_region(det_box):
+    """判断检测框是否在中心区域内"""
+    x1, y1, x2, y2 = det_box[2], det_box[3], det_box[4], det_box[5]
+    box_cx = (x1 + x2) / 2  # 检测框中心X坐标
+    box_cy = (y1 + y2) / 2  # 检测框中心Y坐标
+
+    # 判断中心点是否在中心区域内
+    if (CENTER_REGION_X1 <= box_cx <= CENTER_REGION_X2 and
+        CENTER_REGION_Y1 <= box_cy <= CENTER_REGION_Y2):
+        return True
+    return False
 
 # 新增：形状检测函数
 def detect_rescue_shape(det_boxes):
@@ -100,60 +120,60 @@ def detect_rescue_shape(det_boxes):
         'cone': 2,      # 圆锥 -> 任务码2
         'drum': 3       # 腰鼓 -> 任务码3
     }
-    
+
     if det_boxes:  # 假设det_boxes是检测结果
         for det_box in det_boxes:
             # 获取模型输出的标签（假设labels是类别名称列表）
             label = labels[det_box[0]].lower()  # 转换为小写
-            
+
             # 检查标签是否在映射表中
             if label in shape_mapping:
                 detected_shape = shape_mapping[label]
                 print(f"检测到形状: {label} -> 映射为任务码: {detected_shape}")
                 return True
-                
+
     print("未检测到有效形状")
     return False
 
 def handle_uart_commands():
-    global current_state, detection_count, rescue_task_code 
-    
+    global current_state, detection_count, rescue_task_code
+
     while uart3.any():
         data = uart3.read()
         try:
             cmd = data.decode('ascii').strip()
-            
+
             # 任务码接收（3位数字）
             if len(cmd) == 3 and cmd.isdigit():
                 rescue_task_code = int(cmd[-1])
                 print(f"更新任务码: {rescue_task_code}")
-                
+
             # 控制指令处理
             elif cmd == "START":
                 if current_state != SHAPE_DETECT_RUNNING:
                     current_state = SHAPE_DETECT_RUNNING
                     detection_count = 0
                     print("进入识别状态")
-                    
+
             elif cmd == "STOP":
                 if current_state != SHAPE_DETECT_PAUSED:
                     current_state = SHAPE_DETECT_PAUSED
                     print("暂停识别状态")
-                    
+
         except UnicodeDecodeError:
             print("非ASCII指令忽略")
 
 def wait_for_rescue_code():
     global rescue_task_code
     print("等待救援任务码...")
-    
+
     while True:
         if uart3.any():
             data = uart3.read()
             try:
                 # 解码为ASCII并去除空白字符
                 code_str = data.decode('ascii').strip()
-                
+
                 # 严格验证格式（3位数字）
                 if len(code_str) == 3 and code_str.isdigit():
                     # 只取最后一位数字作为任务码
@@ -162,12 +182,12 @@ def wait_for_rescue_code():
                     return True
                 else:
                     print(f"无效格式: {code_str}，期待3位数字")
-                    
+
             except UnicodeDecodeError:
                 print("非ASCII数据接收错误")
             except Exception as e:
                 print(f"数据接收异常: {e}")
-                
+
         utime.sleep_ms(100)  # 降低CPU占用
 
 def read_deploy_config(config_path):
@@ -189,28 +209,6 @@ def detection():
 
     # 阻塞式等待任务码
     wait_for_rescue_code()  # 新增
-
-    # 改进后的阻塞式等待任务码
-    # print("等待救援任务码...")
-    # while True:
-    #     if uart3.any():
-    #         data = uart3.read()
-    #         try:
-    #             # 解码为ASCII并去除空白字符
-    #             code_str = data.decode('ascii').strip()
-    #             # 验证二维码格式（3位数字）
-    #             if len(code_str) == 3 and code_str.isdigit():
-    #                 # 只取最后一位数字
-    #                 rescue_task_code = int(code_str[-1])  # 使用[-1]获取最后一位字符
-    #                 print(f"收到有效任务码: {code_str} -> 提取最后一位: {rescue_task_code}")
-    #                 break
-    #             else:
-    #                 print(f"无效格式: {code_str}，期待3位数字")
-    #         except UnicodeDecodeError:
-    #             print("非ASCII数据接收错误")
-    #         except Exception as e:
-    #             print(f"数据接收异常: {e}")
-    #     utime.sleep_ms(100)
 
     # 使用json读取内容初始化部署变量
     deploy_conf=read_deploy_config(config_path)
@@ -325,51 +323,132 @@ def detection():
                         det_boxes = aicube.gfldet_post_process( results[0], results[1], results[2], kmodel_frame_size, frame_size, strides, num_classes, confidence_threshold, nms_threshold, nms_option)
                     else:
                         det_boxes = aicube.anchorfreedet_post_process( results[0], results[1], results[2], kmodel_frame_size, frame_size, strides, num_classes, confidence_threshold, nms_threshold, nms_option)
-
-                    
                     osd_img.clear()
+
+                    # 绘制中心区域边框（用于可视化）
+                    center_region_display_x1 = CENTER_REGION_X1 * DISPLAY_WIDTH // OUT_RGB888P_WIDTH
+                    center_region_display_y1 = CENTER_REGION_Y1 * DISPLAY_HEIGHT // OUT_RGB888P_HEIGH
+                    center_region_display_width = CENTER_REGION_WIDTH * DISPLAY_WIDTH // OUT_RGB888P_WIDTH
+                    center_region_display_height = CENTER_REGION_HEIGHT * DISPLAY_HEIGHT // OUT_RGB888P_HEIGH
+                    osd_img.draw_rectangle(center_region_display_x1, center_region_display_y1,
+                                         center_region_display_width, center_region_display_height,
+                                         color=(0, 255, 0), thickness=2)
+
                     if det_boxes:
                         for det_boxe in det_boxes:
                             x1, y1, x2, y2 = det_boxe[2],det_boxe[3],det_boxe[4],det_boxe[5]
                             w = float(x2 - x1) * DISPLAY_WIDTH // OUT_RGB888P_WIDTH
                             h = float(y2 - y1) * DISPLAY_HEIGHT // OUT_RGB888P_HEIGH
-                            # 绘制检测框
-                            osd_img.draw_rectangle(int(x1 * DISPLAY_WIDTH // OUT_RGB888P_WIDTH) , int(y1 * DISPLAY_HEIGHT // OUT_RGB888P_HEIGH) , int(w) , int(h) , color=color_four[det_boxe[0]][1:])
-                            # 绘制标签和置信度分数
+
+                            # 判断检测框是否在中心区域内，用不同颜色区分
+                            if is_in_center_region(det_boxe):
+                                # 中心区域内的检测框用绿色
+                                box_color = (0, 255, 0)
+                            else:
+                                # 中心区域外的检测框用红色
+                                box_color = (255, 0, 0)
+
+                            osd_img.draw_rectangle(int(x1 * DISPLAY_WIDTH // OUT_RGB888P_WIDTH) ,
+                                                int(y1 * DISPLAY_HEIGHT // OUT_RGB888P_HEIGH) ,
+                                                int(w) , int(h) , color=box_color)
                             label = labels[det_boxe[0]]
                             score = str(round(det_boxe[1],2))
-                            osd_img.draw_string_advanced( int(x1 * DISPLAY_WIDTH // OUT_RGB888P_WIDTH) , int(y1 * DISPLAY_HEIGHT // OUT_RGB888P_HEIGH)-50,32, label + " " + score , color=color_four[det_boxe[0]][1:])
+                            osd_img.draw_string_advanced( int(x1 * DISPLAY_WIDTH // OUT_RGB888P_WIDTH) ,
+                                                        int(y1 * DISPLAY_HEIGHT // OUT_RGB888P_HEIGH)-50,32,
+                                                        label + " " + score , color=box_color)
                     Display.show_image(osd_img, 0, 0, Display.LAYER_OSD3)
                     gc.collect()
-                # 新增：形状匹配判断
-                # if rescue_task_code and detect_rescue_shape(det_boxes):
-                #     # 对比检测到的形状与任务要求
-                #     if detected_shape == rescue_task_code:
-                #         match_result = "1"  # 文本模式
-                #     else:
-                #         match_result = "0"  # 文本模式
-                #     # 发送ASCII字符（关键修改点）
-                #     uart3.write(match_result.encode('ascii'))    # 发送匹配结果
-                #     print(f"形状匹配结果: {match_result} (检测:{detected_shape}, 任务:{rescue_task_code})")
 
                 if current_state == SHAPE_DETECT_RUNNING:
-                    # 执行形状检测（原代码逻辑）
-                    if det_boxes and detect_rescue_shape(det_boxes):
+                    # 优先处理中心区域内的目标
+                    center_region_boxes = []
+                    if det_boxes:
+                        for det_boxe in det_boxes:
+                            if is_in_center_region(det_boxe):
+                                center_region_boxes.append(det_boxe)
+
+                    # 如果中心区域内有目标，优先处理中心区域内的目标
+                    if center_region_boxes and detect_rescue_shape(center_region_boxes):
                         detection_count += 1
-                        
+                        print(f"检测到中心区域内目标，计数: {detection_count}")
+
+                        # 取第一个在中心区域内的目标框
+                        det_boxe = center_region_boxes[0]
+                        x1, y1, x2, y2 = det_boxe[2], det_boxe[3], det_boxe[4], det_boxe[5]
+                        box_cx = (x1 + x2) / 2
+                        box_cy = (y1 + y2) / 2
+                        cam_cx = OUT_RGB888P_WIDTH / 2
+                        cam_cy = OUT_RGB888P_HEIGH / 2
+                        dx = box_cx - cam_cx
+                        dy = box_cy - cam_cy
+                        offset_str = f"{dx},{dy}\n"
+                        uart3.write(offset_str.encode('ascii'))
+                        print(f"发送偏移量: {offset_str.strip()}")
+
+                        # === 等待小车动作完成信号 ===
+                        while True:
+                            if uart3.any():
+                                data = uart3.read()
+                                try:
+                                    resp = data.decode('ascii').strip()
+                                    if resp == "DONE":
+                                        print("收到小车动作完成信号")
+                                        break
+                                except Exception as e:
+                                    print(f"串口数据解析异常: {e}")
+                            time.sleep(0.01)  # 防止CPU占用过高
+
                         # 达到确认阈值时发送结果
                         if detection_count >= CONFIRM_THRESHOLD:
                             match_result = "1" if detected_shape == rescue_task_code else "0"
                             uart3.write(match_result.encode('ascii'))
                             print(f"发送最终结果: {match_result} (检测:{detected_shape}, 任务:{rescue_task_code})")
                             current_state = SHAPE_DETECT_IDLE
-                            
+
+                    # 如果中心区域内没有目标，但全局检测到目标，则使用原有功能
+                    elif det_boxes and detect_rescue_shape(det_boxes):
+                        detection_count += 1
+                        print(f"中心区域内无目标，使用全局检测，计数: {detection_count}")
+
+                        # 取第一个目标框（原有逻辑）
+                        det_boxe = det_boxes[0]
+                        x1, y1, x2, y2 = det_boxe[2], det_boxe[3], det_boxe[4], det_boxe[5]
+                        box_cx = (x1 + x2) / 2
+                        box_cy = (y1 + y2) / 2
+                        cam_cx = OUT_RGB888P_WIDTH / 2
+                        cam_cy = OUT_RGB888P_HEIGH / 2
+                        dx = box_cx - cam_cx
+                        dy = box_cy - cam_cy
+                        offset_str = f"{dx},{dy}\n"
+                        uart3.write(offset_str.encode('ascii'))
+                        print(f"发送偏移量: {offset_str.strip()}")
+
+                        # === 等待小车动作完成信号 ===
+                        while True:
+                            if uart3.any():
+                                data = uart3.read()
+                                try:
+                                    resp = data.decode('ascii').strip()
+                                    if resp == "DONE":
+                                        print("收到小车动作完成信号")
+                                        break
+                                except Exception as e:
+                                    print(f"串口数据解析异常: {e}")
+                            time.sleep(0.01)  # 防止CPU占用过高
+
+                        # 达到确认阈值时发送结果
+                        if detection_count >= CONFIRM_THRESHOLD:
+                            match_result = "1" if detected_shape == rescue_task_code else "0"
+                            uart3.write(match_result.encode('ascii'))
+                            print(f"发送最终结果: {match_result} (检测:{detected_shape}, 任务:{rescue_task_code})")
+                            current_state = SHAPE_DETECT_IDLE
+
                     else:
                         detection_count = 0  # 结果不一致时重置计数器
-                        
+                        print("未检测到有效目标")
+
                 elif current_state == SHAPE_DETECT_PAUSED:
                     time.sleep(0.1)  # 暂停状态下降低CPU占用
-                
                 rgb888p_img = None
     except Exception as e:
         print(f"An error occurred during buffer used: {e}")
@@ -392,4 +471,3 @@ def detection():
 
 if __name__=="__main__":
     detection()
-    

@@ -170,23 +170,23 @@ void SERVO3_CONTRAL(uint8_t angle)
 
 void Arm_Rotate1()//松开爪子
 {
-	UART2_SendString((u8 *)"#005P2020T1000!");
+	UART2_SendString((u8 *)"#005P1660T1000!");
 }
 void Arm_Rotate2()//抓取
 {
-	UART2_SendString((u8 *)"#005P2020T1000!");
+	UART2_SendString((u8 *)"#005P1660T1000!");
 	delay_ms(50);
 	UART2_SendString((u8 *)"#000P2080T0800!");
 	delay_ms(1000);
-	UART2_SendString((u8 *)"#002P1020T1000!");
+	UART2_SendString((u8 *)"#002P1100T1000!");
 	delay_ms(50);
-	UART2_SendString((u8 *)"#003P0980T0800!");
+	UART2_SendString((u8 *)"#003P0945T0800!");
 	delay_ms(1000);
 	UART2_SendString((u8 *)"#001P0900T1000!");
 	delay_ms(50);
-	UART2_SendString((u8 *)"#004P2060T1000!");
+	UART2_SendString((u8 *)"#004P2045T1000!");
 	delay_ms(1000);
-	UART2_SendString((u8 *)"#005P1380T1000!");
+	UART2_SendString((u8 *)"#005P0880T1000!");
 
 }
 void Arm_Rotate3() //识别
@@ -200,15 +200,15 @@ void Arm_Rotate3() //识别
 	UART2_SendString((u8 *)"#000P2020T1000!");
 	delay_ms(500);
 	UART2_SendString((u8 *)"#001P1140T1000!");
+	delay_ms(100);
+	UART2_SendString((u8 *)"#002P1320T1210!");
 	delay_ms(50);
-	UART2_SendString((u8 *)"#002P1260T1210!");
-	delay_ms(50);
-	UART2_SendString((u8 *)"#003P0820T1000!");
+	UART2_SendString((u8 *)"#003P0850T1000!");
 	delay_ms(100);
 	UART2_SendString((u8 *)"#004P1860T1000!");
 	UART2_SendString((u8 *)"#004P1860T1000!");
 	delay_ms(1000);
-	UART2_SendString((u8 *)"#005P2020T1000!");
+	UART2_SendString((u8 *)"#005P1690T1000!");
 	
 	
 
@@ -217,15 +217,15 @@ void Arm_Rotate4()//放下
 {
 	delay_ms(1000);
 	delay_ms(1000);
-	UART2_SendString((u8 *)"#001P1260T0500!");
+	UART2_SendString((u8 *)"#001P1280T0500!");
 	delay_ms(1000);
-	UART2_SendString((u8 *)"#000P0980T0800!");
+	UART2_SendString((u8 *)"#000P1035T0800!");
 	delay_ms(1000);
-	UART2_SendString((u8 *)"#001P1180T1000!");
+	UART2_SendString((u8 *)"#001P1260T1000!");
 	delay_ms(50);
 	UART2_SendString((u8 *)"#002P1380T1000!");
 	delay_ms(50);
-	UART2_SendString((u8 *)"#003P1060T1210!");
+	UART2_SendString((u8 *)"#003P1045T1210!");
 	//delay_ms(1000);
 
 //	delay_ms(1000);
@@ -248,7 +248,8 @@ void Arm_Rotate5()//二维码
 //		UART2_SendString((u8 *)"#002P1580T1000!");
 //		delay_ms(50);
 //		UART2_SendString((u8 *)"#005P2500T1000!");
-			UART2_SendString((u8 *)"#000P2180T1000!");
+			UART2_SendString((u8 *)"#000P0875T1000!");
+			//UART2_SendString((u8 *)"#000P2180T1000!");
 			delay_ms(50);
 			UART2_SendString((u8 *)"#001P1540T1000!");
 			delay_ms(1000);
@@ -263,7 +264,7 @@ void Arm_Rotate5()//二维码
 void Arm_Rotate6() //物料
 {
 	
-	UART2_SendString((u8 *)"#005P2020T1000!");
+	UART2_SendString((u8 *)"#005P1660T1000!");
 	delay_ms(50);
 	UART2_SendString((u8 *)"#001P1600T1000!");
 	delay_ms(50);
@@ -276,48 +277,69 @@ void Arm_Rotate6() //物料
 	delay_ms(1000);
 	UART2_SendString((u8 *)"#001P1600T1000!");
 	delay_ms(50);
-	UART2_SendString((u8 *)"#002P1140T0800!");
+	UART2_SendString((u8 *)"#002P1180T0800!");
 	delay_ms(50);
-	UART2_SendString((u8 *)"#001P1220T0800!");
+	UART2_SendString((u8 *)"#001P1190T0800!");
 	delay_ms(1000);
 	UART2_SendString((u8 *)"#003P0850T0900!");
 	delay_ms(1000);
-	delay_ms(1000);
-	delay_ms(500);
-	UART2_SendString((u8 *)"#005P1300T0800!");
-	delay_ms(500);
-	UART2_SendString((u8 *)"#003P0760T1000!");
-	delay_ms(50);
 	UART2_SendString((u8 *)"#005P0940T0800!");
+	delay_ms(1000);
+	UART2_SendString((u8 *)"#003P0770T1000!");
+	delay_ms(50);
+	UART2_SendString((u8 *)"#005P0850T0800!");
 }
 
 void Arm_Rotate7() //复位
 {
-	UART2_SendString((u8 *)"#004P2100T1000!");
-	delay_ms(50);
-	UART2_SendString((u8 *)"#001P1380T1000!");
-	delay_ms(10);
-	UART2_SendString((u8 *)"#002P2485T1000!");
-	delay_ms(1000);
-	UART2_SendString((u8 *)"#000P1540T1000!");
-	delay_ms(50);
-	UART2_SendString((u8 *)"#003P2060T1000!");
+//	UART2_SendString((u8 *)"#004P2080T1000!");
+//	delay_ms(50);
+//	UART2_SendString((u8 *)"#001P1380T1000!");
+//	delay_ms(10);
+//	UART2_SendString((u8 *)"#002P2485T1000!");
+//	delay_ms(1000);
+//	UART2_SendString((u8 *)"#000P1540T1000!");
+//	delay_ms(50);
+//	UART2_SendString((u8 *)"#003P2060T1000!");
 //	delay_ms(50);
 //	UART2_SendString((u8 *)"#001P1060T1000!");
+		UART2_SendString((u8 *)"#005P1660T1000!");
+	delay_ms(10);
+	UART2_SendString((u8 *)"#003P1540T1000!");
+	delay_ms(50);
+	UART2_SendString((u8 *)"#004P2080T1000!");
+	delay_ms(50);
+
+	delay_ms(50);
+	UART2_SendString((u8 *)"#002P1700T1000!");
+	delay_ms(50);
+	UART2_SendString((u8 *)"#001P1490T1000!");
+	delay_ms(1000);
+	UART2_SendString((u8 *)"#000P1540T1000!");
 
 }
 
 void Arm_Rotate8()//调整机械臂到靶心识别高度
 {
-
-
+	UART2_SendString((u8 *)"#000P2212T0800!");
+	delay_ms(1000);
+	UART2_SendString((u8 *)"#001P1460T1000!");
+	delay_ms(50);
+	UART2_SendString((u8 *)"#002P1860T1000!");
+	delay_ms(50);
+	UART2_SendString((u8 *)"#003P1570T1000!");
+	delay_ms(50);
+	UART2_SendString((u8 *)"#004P2080T1000!");
+//	delay_ms(50);
 }
 
 void Arm_Rotate9()//2复位
 {
+	UART2_SendString((u8 *)"#005P1690T1000!");
+	delay_ms(10);
 	UART2_SendString((u8 *)"#003P1540T1000!");
 	delay_ms(50);
-	UART2_SendString((u8 *)"#004P2060T1000!");
+	UART2_SendString((u8 *)"#004P2080T1000!");
 	delay_ms(50);
 
 	delay_ms(50);
@@ -338,4 +360,24 @@ void Arm_Rotate10()
 	UART2_SendString((u8 *)"#000P1540T1000!");
 	delay_ms(50);
 	UART2_SendString((u8 *)"#002P1340T1000!");
+}
+
+void Arm_Rotate11()//调整机械臂到靶心
+{
+	//UART2_SendString((u8 *)"#000P2195T0800!");
+	//delay_ms(50);
+	UART2_SendString((u8 *)"#003P1800T0500!");
+	delay_ms(1000);
+	delay_ms(500);
+	UART2_SendString((u8 *)"#003P1560T0800!");
+	delay_ms(50);
+//	delay_ms(50);
+}
+void Arm_Rotate12()//抬起
+{
+	UART2_SendString((u8 *)"#001P1700T0800!");
+	delay_ms(1000);
+	//UART2_SendString((u8 *)"#000P1540T1000!");
+	delay_ms(50);
+//	delay_ms(50);
 }
