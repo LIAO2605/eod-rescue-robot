@@ -121,9 +121,14 @@ class MoveControl:
                 # 可添加更多红色阈值
             ],
             'green': [
-                (17, 75, -121, -16, -22, 67),
-                (6, 86, -75, -17, -74, 72),
-                (24, 62, -78, -17, 23, 72),
+                (31, 49, -40, -8, 26, 44),
+                (44, 64, -44, -23, 27, 47),
+                (23, 46, -46, -23, 18, 46),
+                (11, 63, -67, -18, 13, 56),
+                (6, 86, -75, -17, -74, 100),
+                (21, 47, -46, -22, -30, 45),
+                (23, 56, -58, -16, -14, 70),
+                (23, 56, -45, -16, -14, 70),
             ],
             'blue': [
                 (0, 80, -128, 64, -100, -11),
@@ -531,7 +536,7 @@ class MoveControl:
         self.stable_count = 0
         # 稳定计数器归零（用于判断对准是否稳定）
 
-        max_stable_count = 3  # 增加稳定确认次数
+        max_stable_count = 1  # 增加稳定确认次数
         # 设定连续多少次检测到位置变化很小才算真正对准
 
         print(f"开始对准 {target_color} 目标...")
@@ -826,7 +831,7 @@ class MoveControl:
         self.__send_serial_msg(mode=Mode.down_1)
         print("爆炸物已放入排爆桶")
         time.sleep(1.5)
-        self.set_distance(y=-0.02)
+        self.set_distance(y=-0.03)
         time.sleep(0.5)
         self.__send_serial_msg(mode=Mode.arm_turn_back)
         print("机械臂已回转到复位位置")
@@ -1439,7 +1444,7 @@ class MoveControl:
         # time.sleep(0.5)
         self.move_in_mm(x=40)
         time.sleep(0.5)
-        self.move_in_mm(y=-80)
+        self.move_in_mm(y=-90)
         time.sleep(0.5)
         self.set_distance(x=0.80)
         time.sleep(0.5)
@@ -1447,7 +1452,7 @@ class MoveControl:
         time.sleep(0.5)
         self.turn_right()
         time.sleep(1.0)
-        self.set_distance(y=0.02)
+        self.set_distance(y=0.03)
         time.sleep(0.5)
         self.set_distance(0.89)
         time.sleep(0.5)
@@ -1455,7 +1460,7 @@ class MoveControl:
         time.sleep(0.5)
         self.turn_right()
         time.sleep(1.0)
-        self.set_distance(y=0.07)
+        self.set_distance(y=0.05)
         time.sleep(0.5)
         self.set_distance(x=0.51)
         time.sleep(0.5)
